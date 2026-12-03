@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lehtaku/alpr/internal/config"
-	"github.com/lehtaku/alpr/internal/credentials"
-	"github.com/lehtaku/alpr/internal/domain"
-	"github.com/lehtaku/alpr/internal/providers"
+	"github.com/lehtaku/ale-pr/internal/config"
+	"github.com/lehtaku/ale-pr/internal/credentials"
+	"github.com/lehtaku/ale-pr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/providers"
 )
 
 // ShowPullRequest returns pull request id of repo (host/owner/repo), using the named profile or the one matching repo.

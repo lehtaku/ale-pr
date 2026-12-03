@@ -3,7 +3,7 @@ package domain_test
 import (
 	"testing"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 func TestCodeExitCode(t *testing.T) {

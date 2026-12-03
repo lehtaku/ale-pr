@@ -5,17 +5,17 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
-// FilePath returns $XDG_CONFIG_HOME/alpr/config.toml, or ~/.config/alpr/config.toml.
+// FilePath returns $XDG_CONFIG_HOME/ale-pr/config.toml, or ~/.config/ale-pr/config.toml.
 // os.UserConfigDir isn't used because it returns ~/Library/Application Support on macOS.
 func FilePath() (string, error) {
 	dir, err := xdgDir("XDG_CONFIG_HOME", ".config")
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "alpr", "config.toml"), nil
+	return filepath.Join(dir, "ale-pr", "config.toml"), nil
 }
 
 // xdgDir returns $env when it holds an absolute path, as the XDG spec requires, otherwise ~/fallback.

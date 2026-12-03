@@ -29,10 +29,10 @@ func fakeGitHub(t *testing.T) string {
 func useConfig(t *testing.T, content string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "alpr"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "ale-pr"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "alpr", "config.toml"), []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ale-pr", "config.toml"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -45,20 +45,20 @@ func authConfig(t *testing.T) {
 provider = "github"
 base_url = "`+githubURL+`"
 match    = ["github.com/someone/*"]
-token    = "env:ALPR_TEST_GITHUB"
+token    = "env:ALE_PR_TEST_GITHUB"
 
 [profiles.work]
 provider = "github"
 base_url = "`+githubURL+`"
 match    = ["github.com/acme/*"]
-token    = "env:ALPR_TEST_WORK"
+token    = "env:ALE_PR_TEST_WORK"
 `)
 }
 
 func TestAuthTestAllPass(t *testing.T) {
 	authConfig(t)
-	t.Setenv("ALPR_TEST_GITHUB", "good-github")
-	t.Setenv("ALPR_TEST_WORK", "good-github")
+	t.Setenv("ALE_PR_TEST_GITHUB", "good-github")
+	t.Setenv("ALE_PR_TEST_WORK", "good-github")
 
 	code, stdout, stderr := runArgs("auth", "test")
 	if code != 0 || stderr != "" {
@@ -77,8 +77,8 @@ func TestAuthTestAllPass(t *testing.T) {
 
 func TestAuthTestJSONWithFailure(t *testing.T) {
 	authConfig(t)
-	t.Setenv("ALPR_TEST_GITHUB", "good-github")
-	t.Setenv("ALPR_TEST_WORK", "bad-github")
+	t.Setenv("ALE_PR_TEST_GITHUB", "good-github")
+	t.Setenv("ALE_PR_TEST_WORK", "bad-github")
 
 	code, stdout, stderr := runArgs("auth", "test", "--json")
 	if code != 3 || stderr != "" {
@@ -105,10 +105,10 @@ func TestAuthTestJSONWithFailure(t *testing.T) {
 
 func TestAuthTestMissingToken(t *testing.T) {
 	authConfig(t)
-	t.Setenv("ALPR_TEST_GITHUB", "")
+	t.Setenv("ALE_PR_TEST_GITHUB", "")
 
 	code, stdout, _ := runArgs("auth", "test", "--profile", "personal")
-	if code != 3 || !strings.Contains(stdout, "failed: environment variable ALPR_TEST_GITHUB is not set or empty") {
+	if code != 3 || !strings.Contains(stdout, "failed: environment variable ALE_PR_TEST_GITHUB is not set or empty") {
 		t.Errorf("exit %d, stdout:\n%s", code, stdout)
 	}
 }
@@ -132,7 +132,7 @@ func TestAuthSetRejects(t *testing.T) {
 		args    []string
 		wantMsg string
 	}{
-		{"env reference", []string{"auth", "set", "personal"}, "comes from env:ALPR_TEST_GITHUB"},
+		{"env reference", []string{"auth", "set", "personal"}, "comes from env:ALE_PR_TEST_GITHUB"},
 		{"unknown profile", []string{"auth", "set", "nope"}, `no profile named "nope"`},
 		{"missing profile argument", []string{"auth", "set"}, "accepts 1 arg(s), received 0"},
 	}

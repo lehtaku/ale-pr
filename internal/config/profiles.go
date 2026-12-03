@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 // Select returns the named profile or, when name is empty, the only profile whose patterns cover repo (host/owner/repo).

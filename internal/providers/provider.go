@@ -4,7 +4,7 @@ package providers
 import (
 	"context"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 // PrProvider is a Git hosting platform. It gains methods as commands need them.

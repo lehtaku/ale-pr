@@ -14,8 +14,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/lehtaku/alpr/internal/credentials"
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/credentials"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 const (

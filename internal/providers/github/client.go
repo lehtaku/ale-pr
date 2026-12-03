@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lehtaku/alpr/internal/domain"
-	"github.com/lehtaku/alpr/internal/transport"
+	"github.com/lehtaku/ale-pr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/transport"
 )
 
 // DefaultBaseURL is the GitHub REST API root.

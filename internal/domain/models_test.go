@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 func TestFormatTime(t *testing.T) {

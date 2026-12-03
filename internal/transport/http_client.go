@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 const (
@@ -56,7 +56,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (ht
 		return nil, domain.Errorf(domain.CodeInternal, "building the request: %v", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "alpr")
+	req.Header.Set("User-Agent", "ale-pr")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

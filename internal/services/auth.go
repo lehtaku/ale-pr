@@ -5,10 +5,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lehtaku/alpr/internal/config"
-	"github.com/lehtaku/alpr/internal/credentials"
-	"github.com/lehtaku/alpr/internal/domain"
-	"github.com/lehtaku/alpr/internal/providers"
+	"github.com/lehtaku/ale-pr/internal/config"
+	"github.com/lehtaku/ale-pr/internal/credentials"
+	"github.com/lehtaku/ale-pr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/providers"
 )
 
 // Check is the result of asking a platform who a token belongs to.

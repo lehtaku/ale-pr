@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/lehtaku/alpr/internal/transport"
+	"github.com/lehtaku/ale-pr/internal/transport"
 )
 
 // DefaultBaseURL is the Bitbucket Cloud REST API root.

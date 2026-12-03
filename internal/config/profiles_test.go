@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 const selectConfig = `

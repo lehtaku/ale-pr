@@ -2,7 +2,7 @@
 docs/claude/
 
 # Go
-/alpr
+/ale-pr
 *.test
 *.out
 

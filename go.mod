@@ -1,4 +1,4 @@
-module github.com/lehtaku/alpr
+module github.com/lehtaku/ale-pr
 
 go 1.27.3
 

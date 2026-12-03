@@ -8,10 +8,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/lehtaku/alpr/internal/config"
-	"github.com/lehtaku/alpr/internal/domain"
-	"github.com/lehtaku/alpr/internal/gitinfo"
-	"github.com/lehtaku/alpr/internal/services"
+	"github.com/lehtaku/ale-pr/internal/config"
+	"github.com/lehtaku/ale-pr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/gitinfo"
+	"github.com/lehtaku/ale-pr/internal/services"
 )
 
 func newPRCommand(flags *globalFlags) *cobra.Command {
@@ -49,7 +49,7 @@ func newPRListCommand(flags *globalFlags) *cobra.Command {
 			} else {
 				err = writePullRequestList(cmd.OutOrStdout(), list.PullRequests)
 				for _, item := range list.Errors {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "alpr: %s: %s\n", item.Scope, item.Message)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "ale-pr: %s: %s\n", item.Scope, item.Message)
 				}
 			}
 			if err != nil || len(list.Errors) == 0 {

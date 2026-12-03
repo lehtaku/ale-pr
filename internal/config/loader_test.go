@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 const validConfig = `
 [profiles.work]
 provider = "bitbucket-cloud"
 match    = ["bitbucket.org/example-workspace/*"]
-token    = "keychain:alpr/work"
+token    = "keychain:ale-pr/work"
 
 [profiles.personal]
 provider = "github"
@@ -48,7 +48,7 @@ func TestLoadValid(t *testing.T) {
 	}
 
 	work := cfg.Profiles["work"]
-	if work.Name != "work" || work.Provider != ProviderBitbucketCloud || work.Token != "keychain:alpr/work" {
+	if work.Name != "work" || work.Provider != ProviderBitbucketCloud || work.Token != "keychain:ale-pr/work" {
 		t.Errorf("work profile: %+v", work)
 	}
 	personal := cfg.Profiles["personal"]

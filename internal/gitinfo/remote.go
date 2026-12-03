@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 // scpRemote matches the scp-like SSH form: [user@]host:owner/repo.
@@ -23,7 +23,7 @@ func OriginRepo(dir string) (string, error) {
 			reason = strings.TrimSpace(string(exitErr.Stderr))
 		}
 		return "", domain.Errorf(domain.CodeRepoNotDetected,
-			"can't read the origin remote (%s); run alpr inside a git repository or pass --repo host/owner/repo", reason)
+			"can't read the origin remote (%s); run ale-pr inside a git repository or pass --repo host/owner/repo", reason)
 	}
 	return ParseRemoteURL(strings.TrimSpace(string(out)))
 }

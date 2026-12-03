@@ -1,4 +1,4 @@
-# alpr specification
+# ale-pr specification
 
 **Status:** approved 2026-11-02; scope narrowed to pull requests on 2026-11-11. This is the contract for the CLI: commands and flags, JSON output, exit codes and the config file. The platform facts in §9 were checked against the official API descriptions on 2026-10-31. Design decisions are in §10.
 
@@ -16,13 +16,13 @@ Platforms: Bitbucket Cloud and GitHub.
 
 Not in v1: draft comments, resolving or reopening threads, approving, file-level comments, GitHub team reviewers, other platforms.
 
-Out of scope: tickets and ticket trackers, a local database or sync, automated reviews, and a UI. alpr only reads and manages pull requests and keeps no state of its own; other tools can build on its `--json` output.
+Out of scope: tickets and ticket trackers, a local database or sync, automated reviews, and a UI. ale-pr only reads and manages pull requests and keeps no state of its own; other tools can build on its `--json` output.
 
 ## 2. Conventions
 
 ### 2.1 Invocation and global flags
 
-`alpr <command> [<subcommand>] [arguments] [flags]`. Flags may come before or after positional arguments.
+`ale-pr <command> [<subcommand>] [arguments] [flags]`. Flags may come before or after positional arguments.
 
 | Flag | Meaning |
 |---|---|
@@ -41,7 +41,7 @@ Out of scope: tickets and ticket trackers, a local database or sync, automated r
 
 ### 2.3 Write commands
 
-- Every command that changes something on a platform accepts `--dry-run`. alpr then does all reads and checks (including the diff-line check), prints the HTTP requests it would send (method, URL and body, never auth headers), and sends nothing.
+- Every command that changes something on a platform accepts `--dry-run`. ale-pr then does all reads and checks (including the diff-line check), prints the HTTP requests it would send (method, URL and body, never auth headers), and sends nothing.
 - Comment text comes from `--body <text>` or `--body-file <path>`, where `-` means stdin. Exactly one is required, and the text must not be empty.
 
 ## 3. Repository and profile resolution
@@ -146,17 +146,17 @@ Mapping notes:
 
 ## 5. Commands
 
-### 5.1 `alpr auth set <profile>`
+### 5.1 `ale-pr auth set <profile>`
 
 Stores a token in the macOS Keychain item that the profile's `token` reference names.
 
-- Reads the token from stdin. On a terminal, alpr prompts without echoing it (Q1).
+- Reads the token from stdin. On a terminal, ale-pr prompts without echoing it (Q1).
 - The token is never passed as a process argument and never printed.
 - A profile whose reference is `env:…` is an error (exit 2); set the variable instead.
 
-JSON: `{"profile": "work", "token_ref": "keychain:alpr/work"}`
+JSON: `{"profile": "work", "token_ref": "keychain:ale-pr/work"}`
 
-### 5.2 `alpr auth test`
+### 5.2 `ale-pr auth test`
 
 Asks each platform who the token belongs to, for all profiles or only `--profile`. Exit 0 if every check passes; otherwise the first failure's exit code.
 
@@ -175,7 +175,7 @@ Asks each platform who the token belongs to, for all profiles or only `--profile
 }
 ```
 
-### 5.3 `alpr pr list [--reviewer <user> [--unapproved]] [--all-repos] [--limit <n>]`
+### 5.3 `ale-pr pr list [--reviewer <user> [--unapproved]] [--all-repos] [--limit <n>]`
 
 Open pull requests, most recently updated first.
 
@@ -186,21 +186,21 @@ Open pull requests, most recently updated first.
 - `--unapproved`: with `--reviewer`, leaves out pull requests where the user's status is `approved`, as `pr show` maps it (§4). Pull requests with `changes_requested` or `none` stay. Without `--reviewer` it's a usage error (exit 2).
 - `--limit <n>`: at most n results; default 50.
 - `--all-repos` can't be combined with `--repo`. A `match` pattern with a wildcard in the owner segment can't be listed and is reported in `errors`.
-- A failure in one repository, pattern or profile doesn't stop the others. It's listed in `errors` (text output prints each as `alpr: <scope>: <message>` on stderr), and the exit code is that of the first error.
+- A failure in one repository, pattern or profile doesn't stop the others. It's listed in `errors` (text output prints each as `ale-pr: <scope>: <message>` on stderr), and the exit code is that of the first error.
 
 JSON: `{"pull_requests": [PullRequestSummary], "errors": [ErrorItem]}`
 Text: `REPO  ID  TITLE  AUTHOR  UPDATED`, drafts marked.
 
 Bitbucket has no workspace-wide reviewer query, so `--all-repos` lists each workspace's repositories and queries the matching ones, 8 at a time (§9, Q3). On GitHub, each pattern is one search: `repo:<owner>/<repo>` for a single repository, otherwise `user:<owner>` (which covers organizations too), with partial patterns such as `team-*` filtered locally.
 
-### 5.4 `alpr pr show <id>`
+### 5.4 `ale-pr pr show <id>`
 
 JSON: `PullRequest`. Text: title, URL, state, author, branches and reviewers; then the description; then each thread with its location, resolved state and comments.
 
-### 5.5 `alpr pr comment <id>`
+### 5.5 `ale-pr pr comment <id>`
 
 ```
-alpr pr comment <id> (--body <text> | --body-file <path>)
+ale-pr pr comment <id> (--body <text> | --body-file <path>)
                      [--file <path> --line <n> [--side new|old] [--start-line <n>]]
                      [--reply-to <comment-id>]
                      [--dry-run]
@@ -210,7 +210,7 @@ alpr pr comment <id> (--body <text> | --body-file <path>)
 - `--file` and `--line`: an inline comment on that line of `--side` (default `new`). `--start-line` makes it a multi-line comment that ends at `--line`.
 - `--reply-to`: a reply in the thread that contains the comment. Can't be combined with `--file`. On GitHub only inline comments can be replied to.
 
-**Diff-line check.** Before posting an inline comment, alpr loads the pull request diff. The file must be in it, and the whole line range must lie inside one hunk on the chosen side (added, removed or context lines). Otherwise nothing is posted and alpr exits 5, listing the lines that can be commented on:
+**Diff-line check.** Before posting an inline comment, ale-pr loads the pull request diff. The file must be in it, and the whole line range must lie inside one hunk on the chosen side (added, removed or context lines). Otherwise nothing is posted and ale-pr exits 5, listing the lines that can be commented on:
 
 ```json
 {
@@ -226,7 +226,7 @@ A file that isn't in the diff gives `file_not_in_diff`.
 
 JSON: the created `Comment`, or `DryRun`.
 
-### 5.6 `alpr pr unblock <id> [--dry-run]`
+### 5.6 `ale-pr pr unblock <id> [--dry-run]`
 
 Clears my "changes requested" status if rule B holds:
 1. Every thread I started that the platform can resolve is resolved.
@@ -248,7 +248,7 @@ UnblockResult {
 - `not_blocked`: my status isn't `changes_requested`, so there's nothing to clear.
 - `would_unblock`: a dry run where the conditions hold.
 - Every result exits 0; only errors use other codes.
-- Bitbucket removes my change request. GitHub dismisses my changes-requested review with the message "Unblocked by alpr: my review threads are resolved and new commits were pushed" (Q2). Dismissing needs write access, and protected branches can restrict it; a refusal exits 3.
+- Bitbucket removes my change request. GitHub dismisses my changes-requested review with the message "Unblocked by ale-pr: my review threads are resolved and new commits were pushed" (Q2). Dismissing needs write access, and protected branches can restrict it; a refusal exits 3.
 
 ## 6. Exit codes and errors
 
@@ -270,17 +270,17 @@ Error output on stderr with `--json`:
 ```
 
 - `details` is always an object, possibly empty. `unsupported` adds `capability` and `platform`; `rate_limited` adds `retry_after_seconds` when the platform sends one.
-- Without `--json`, stderr gets one line: `alpr: <message>`.
+- Without `--json`, stderr gets one line: `ale-pr: <message>`.
 
 ## 7. Configuration
 
-`$XDG_CONFIG_HOME/alpr/config.toml`, by default `~/.config/alpr/config.toml`. Unknown keys are errors, so typos don't pass silently.
+`$XDG_CONFIG_HOME/ale-pr/config.toml`, by default `~/.config/ale-pr/config.toml`. Unknown keys are errors, so typos don't pass silently.
 
 ```toml
 [profiles.work]
 provider = "bitbucket-cloud"
 match    = ["bitbucket.org/<workspace>/*"]
-token    = "keychain:alpr/work"
+token    = "keychain:ale-pr/work"
 
 [profiles.personal]
 provider = "github"

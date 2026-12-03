@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 type errorBody struct {
@@ -21,10 +21,10 @@ func writeJSON(w io.Writer, v any) error {
 	return encoder.Encode(v)
 }
 
-// writeError prints err as one JSON object with --json, otherwise as "alpr: <message>".
+// writeError prints err as one JSON object with --json, otherwise as "ale-pr: <message>".
 func writeError(w io.Writer, err *domain.Error, asJSON bool) {
 	if !asJSON {
-		_, _ = fmt.Fprintln(w, "alpr:", err.Message)
+		_, _ = fmt.Fprintln(w, "ale-pr:", err.Message)
 		return
 	}
 

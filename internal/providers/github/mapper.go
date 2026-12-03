@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 // ghost is shown for users whose account was deleted; the API returns them as null.

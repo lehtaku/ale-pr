@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 type errorOutput struct {
@@ -39,7 +39,7 @@ func decodeError(t *testing.T, s string) errorOutput {
 
 func TestRunVersion(t *testing.T) {
 	code, stdout, stderr := runArgs("--version")
-	if code != 0 || !strings.HasPrefix(stdout, "alpr version ") || stderr != "" {
+	if code != 0 || !strings.HasPrefix(stdout, "ale-pr version ") || stderr != "" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -53,7 +53,7 @@ func TestRunAcceptsGlobalFlags(t *testing.T) {
 
 func TestRunUsageErrorText(t *testing.T) {
 	code, stdout, stderr := runArgs("--bogus")
-	if code != 2 || stdout != "" || stderr != "alpr: unknown flag: --bogus\n" {
+	if code != 2 || stdout != "" || stderr != "ale-pr: unknown flag: --bogus\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -87,7 +87,7 @@ func TestReportErrorWrappedDomainError(t *testing.T) {
 	wrapped := errors.Join(domain.Errorf(domain.CodeAuthInvalid, "token rejected"))
 
 	var stderr bytes.Buffer
-	if code := reportError(&stderr, wrapped, false); code != 3 || stderr.String() != "alpr: token rejected\n" {
+	if code := reportError(&stderr, wrapped, false); code != 3 || stderr.String() != "ale-pr: token rejected\n" {
 		t.Errorf("exit %d, stderr %q", code, stderr.String())
 	}
 }

@@ -1,4 +1,4 @@
-// Package cli defines the alpr commands: parse arguments, call one service, render the result.
+// Package cli defines the ale-pr commands: parse arguments, call one service, render the result.
 package cli
 
 import (
@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 type globalFlags struct {
@@ -27,7 +27,7 @@ func (s exitStatus) Error() string {
 	return fmt.Sprintf("exit status %d", int(s))
 }
 
-// Execute runs alpr with the process arguments and returns the exit code.
+// Execute runs ale-pr with the process arguments and returns the exit code.
 func Execute() int {
 	return run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
@@ -50,7 +50,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func newRootCommand(flags *globalFlags) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "alpr",
+		Use:           "ale-pr",
 		Short:         "Routine code-review work on pull requests across Git hosts",
 		Version:       version(),
 		SilenceUsage:  true,

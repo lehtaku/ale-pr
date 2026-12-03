@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 // securityCommand is the macOS Keychain CLI; tests point it at a fake.
@@ -27,7 +27,7 @@ func readKeychain(service, account string) (string, error) {
 	switch {
 	case errors.As(err, &exitErr) && exitErr.ExitCode() == itemNotFound:
 		return "", domain.Errorf(domain.CodeAuthMissing,
-			"no token in the Keychain for keychain:%s/%s; store one with `alpr auth set <profile>`", service, account)
+			"no token in the Keychain for keychain:%s/%s; store one with `ale-pr auth set <profile>`", service, account)
 	case errors.As(err, &exitErr):
 		return "", domain.Errorf(domain.CodeAuthMissing,
 			"can't read keychain:%s/%s from the Keychain: %s", service, account, strings.TrimSpace(string(exitErr.Stderr)))

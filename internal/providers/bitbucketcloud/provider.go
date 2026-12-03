@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 var accountUUID = regexp.MustCompile(`^\{[0-9A-Fa-f-]+\}$`)

@@ -12,9 +12,9 @@ func TestFilePath(t *testing.T) {
 	tests := []struct {
 		name, xdg, want string
 	}{
-		{"unset", "", filepath.Join(home, ".config", "alpr", "config.toml")},
-		{"absolute", "/custom/config", "/custom/config/alpr/config.toml"},
-		{"relative is ignored", "relative/config", filepath.Join(home, ".config", "alpr", "config.toml")},
+		{"unset", "", filepath.Join(home, ".config", "ale-pr", "config.toml")},
+		{"absolute", "/custom/config", "/custom/config/ale-pr/config.toml"},
+		{"relative is ignored", "relative/config", filepath.Join(home, ".config", "ale-pr", "config.toml")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

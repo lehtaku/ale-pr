@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 func domainError(t *testing.T, err error) *domain.Error {
@@ -52,7 +52,7 @@ func TestDoGet(t *testing.T) {
 	if got.URL.Path != "/api/user" || got.URL.RawQuery != "x=1" {
 		t.Errorf("request URL %s", got.URL)
 	}
-	if got.Header.Get("Authorization") != "Bearer secret" || got.Header.Get("User-Agent") != "alpr" ||
+	if got.Header.Get("Authorization") != "Bearer secret" || got.Header.Get("User-Agent") != "ale-pr" ||
 		got.Header.Get("Accept") != "application/vnd.github+json" || got.Header.Get("Content-Type") != "" {
 		t.Errorf("request headers %v", got.Header)
 	}

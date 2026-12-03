@@ -1,4 +1,4 @@
-# alpr
+# ale-pr
 
 A command-line tool for routine code-review work on pull requests across Git hosting platforms: list and inspect pull requests, post review comments, and clear a "changes requested" status once comments are handled. It's meant for the terminal, cron jobs and AI assistants alike: every command has `--json` output and stable exit codes, and every write command has `--dry-run`.
 
@@ -11,32 +11,32 @@ Supported platforms: Bitbucket Cloud and GitHub.
 Requires Go 1.27 or later.
 
 ```sh
-go install github.com/lehtaku/alpr/cmd/alpr@latest
+go install github.com/lehtaku/ale-pr/cmd/ale-pr@latest
 ```
 
 From a clone of this repository:
 
 ```sh
-go install ./cmd/alpr
+go install ./cmd/ale-pr
 ```
 
 `go install` puts the binary in `$(go env GOPATH)/bin` (usually `~/go/bin`), or in `$GOBIN` when it's set; that directory must be on your `PATH`. Check the installation with:
 
 ```sh
-alpr --version
+ale-pr --version
 ```
 
 ## Quick start
 
 1. [Create an API token](#tokens) for each platform you use.
 2. [Write the config file](#configuration) with one profile per account.
-3. Store the tokens in the macOS Keychain: `alpr auth set <profile>`.
-4. Check that they work: `alpr auth test`.
-5. Inside a clone of a repository: `alpr pr show <id>`.
+3. Store the tokens in the macOS Keychain: `ale-pr auth set <profile>`.
+4. Check that they work: `ale-pr auth test`.
+5. Inside a clone of a repository: `ale-pr pr show <id>`.
 
 ## Tokens
 
-alpr needs one token per platform account. Tokens expire on the date you pick when creating them; `alpr auth test` reports an expired token as `auth_invalid`.
+ale-pr needs one token per platform account. Tokens expire on the date you pick when creating them; `ale-pr auth test` reports an expired token as `auth_invalid`.
 
 ### Bitbucket Cloud
 
@@ -66,13 +66,13 @@ A fine-grained token covers the repositories of one owner. For repositories of s
 
 ## Configuration
 
-alpr reads `~/.config/alpr/config.toml` (or `$XDG_CONFIG_HOME/alpr/config.toml`). Each profile ties a set of repositories to a platform and a token:
+ale-pr reads `~/.config/ale-pr/config.toml` (or `$XDG_CONFIG_HOME/ale-pr/config.toml`). Each profile ties a set of repositories to a platform and a token:
 
 ```toml
 [profiles.work]
 provider = "bitbucket-cloud"
 match    = ["bitbucket.org/<workspace>/*"]
-token    = "keychain:alpr/work"
+token    = "keychain:ale-pr/work"
 
 [profiles.personal]
 provider = "github"
@@ -88,7 +88,7 @@ token    = "env:GITHUB_TOKEN"
 | `base_url` | no | API root; leave it out for bitbucket.org and github.com. For GitHub Enterprise Server, e.g. `https://github.example.com/api/v3` |
 
 - Profile names may contain letters, digits, `-` and `_`. Unknown keys are errors, so typos don't pass silently.
-- alpr picks the profile whose `match` patterns cover the repository (`--repo`, or the `origin` remote of the current directory), or the one named with `--profile`. No match, or more than one, is an error.
+- ale-pr picks the profile whose `match` patterns cover the repository (`--repo`, or the `origin` remote of the current directory), or the one named with `--profile`. No match, or more than one, is an error.
 - Patterns match the host as written in the remote. If you use an SSH host alias (`git@bitbucket-work:<workspace>/<repo>.git`), add a pattern with that alias, e.g. `bitbucket-work/<workspace>/*`, or pass `--repo`.
 - Tokens are never stored in the file: `keychain:<service>/<account>` reads the macOS Keychain, and `env:<NAME>` reads an environment variable.
 - Bitbucket has no workspace-wide "pull requests I'm reviewing" query, so `pr list --all-repos` checks each repository a pattern covers. Prefer narrow patterns, such as `bitbucket.org/<workspace>/<repo>` or `bitbucket.org/<workspace>/team-*`.
@@ -107,26 +107,26 @@ The full reference is in [docs/spec.md](docs/spec.md) §7–8.
 | `-h`, `--help` | help for any command |
 | `--version` | print the version |
 
-### `alpr auth set <profile>`
+### `ale-pr auth set <profile>`
 
 Stores a profile's token in the Keychain item its `token` reference names.
 
 ```sh
-alpr auth set work              # prompts for the token without echoing it
-pbpaste | alpr auth set work    # or pipe it in
+ale-pr auth set work              # prompts for the token without echoing it
+pbpaste | ale-pr auth set work    # or pipe it in
 ```
 
 ```
-Stored the token of profile "work" in keychain:alpr/work.
+Stored the token of profile "work" in keychain:ale-pr/work.
 ```
 
 The token is never passed as a process argument or printed. Running it again replaces the stored token. Profiles whose token comes from `env:<NAME>` can't be set this way; set the variable instead. To check that an item exists without showing the token:
 
 ```sh
-security find-generic-password -s alpr -a work
+security find-generic-password -s ale-pr -a work
 ```
 
-### `alpr auth test`
+### `ale-pr auth test`
 
 Asks each platform who the token belongs to, for every profile or only `--profile`. Exits with 0 when every check passes.
 
@@ -138,15 +138,15 @@ work      bitbucket-cloud  ok: Your Name (your-nickname)
 
 A failed check shows `failed: <reason>` and sets the exit code of the first failure.
 
-### `alpr pr show <id>`
+### `ale-pr pr show <id>`
 
 Shows a pull request: title, URL, state, author, branches, reviewers and their status, the description, and every comment thread with its location and resolved state.
 
 ```sh
-alpr pr show 42                                   # inside a clone of the repository
-alpr pr show 42 --repo bitbucket.org/<workspace>/<repo>
-alpr pr show 42 --repo github.com/<owner>/<repo>
-alpr pr show 42 --json
+ale-pr pr show 42                                   # inside a clone of the repository
+ale-pr pr show 42 --repo bitbucket.org/<workspace>/<repo>
+ale-pr pr show 42 --repo github.com/<owner>/<repo>
+ale-pr pr show 42 --json
 ```
 
 ```
@@ -172,16 +172,16 @@ src/a.go:10-12 (new side), unresolved
 - On Bitbucket, `head_commit` is an abbreviated hash and `outdated` is always `null`.
 - On GitHub, people are shown by login. Conversation comments and review summaries are general threads that can't be resolved (`resolved` is `null`), and an outdated review thread may have no current `line`. Deleted accounts appear as `ghost`.
 
-### `alpr pr list`
+### `ale-pr pr list`
 
 Lists open pull requests in the repository, or with `--all-repos` in every repository your profiles cover, most recently updated first.
 
 ```sh
-alpr pr list                        # inside a clone of the repository
-alpr pr list --reviewer @me         # only the ones you're reviewing
-alpr pr list --all-repos --reviewer @me                # your review queue across all profiles
-alpr pr list --all-repos --reviewer @me --unapproved   # ...without the ones you've already approved
-alpr pr list --all-repos --profile work --limit 10 --json
+ale-pr pr list                        # inside a clone of the repository
+ale-pr pr list --reviewer @me         # only the ones you're reviewing
+ale-pr pr list --all-repos --reviewer @me                # your review queue across all profiles
+ale-pr pr list --all-repos --reviewer @me --unapproved   # ...without the ones you've already approved
+ale-pr pr list --all-repos --profile work --limit 10 --json
 ```
 
 ```
@@ -192,7 +192,7 @@ bitbucket.org/<ws>/<repo>  42  Add parser          Your Name    2026-10-31T09:15
 
 | Flag | Meaning |
 |---|---|
-| `--reviewer <user>` | only pull requests this user is reviewing: `@me`, a GitHub login, or a Bitbucket account UUID (`{…}`, shown as `id` by `alpr auth test --json`) |
+| `--reviewer <user>` | only pull requests this user is reviewing: `@me`, a GitHub login, or a Bitbucket account UUID (`{…}`, shown as `id` by `ale-pr auth test --json`) |
 | `--unapproved` | with `--reviewer`, leave out pull requests the user has approved |
 | `--limit <n>` | at most n pull requests (default 50) |
 | `--all-repos` | every repository the `match` patterns cover, for all profiles or only `--profile`; can't be combined with `--repo` |
@@ -201,7 +201,7 @@ bitbucket.org/<ws>/<repo>  42  Add parser          Your Name    2026-10-31T09:15
 - On Bitbucket, `--reviewer` matches only pull requests where the user is a requested reviewer. Bitbucket can't search by participant, so a pull request you approved or commented on without being added as a reviewer isn't listed.
 - `--unapproved` keeps pull requests where you requested changes or haven't reviewed yet. On GitHub, your latest approving, changes-requested or dismissed review counts, so a dismissed approval is listed again.
 - `--all-repos` on GitHub runs one search per `match` pattern. On Bitbucket it lists the workspace's repositories and queries each matching one, 8 at a time: a pattern such as `bitbucket.org/<workspace>/*` costs one request per repository in the workspace, so narrow patterns are faster. Patterns with a wildcard in the owner (`github.com/*/repo`) can't be listed.
-- If some repositories or profiles fail, the others are still listed. Each failure is printed to stderr as `alpr: <repository or profile>: <message>` (or listed in `errors` with `--json`), and the exit code is that of the first failure.
+- If some repositories or profiles fail, the others are still listed. Each failure is printed to stderr as `ale-pr: <repository or profile>: <message>` (or listed in `errors` with `--json`), and the exit code is that of the first failure.
 
 ### Not implemented yet
 
@@ -212,7 +212,7 @@ These are specified in [docs/spec.md](docs/spec.md) §5 and will be documented h
 
 ## Output and exit codes
 
-- stdout carries only the result; errors go to stderr as one line, `alpr: <message>`.
+- stdout carries only the result; errors go to stderr as one line, `ale-pr: <message>`.
 - With `--json`, stdout carries exactly one JSON document, and an error is one JSON object on stderr: `{"error": {"code": "...", "message": "...", "details": {}}}`. The JSON fields are a stable contract ([docs/spec.md](docs/spec.md) §4); the text output may change.
 
 | Exit | Meaning | Error codes |
@@ -230,20 +230,20 @@ These are specified in [docs/spec.md](docs/spec.md) §5 and will be documented h
 
 | Message | Fix |
 |---|---|
-| `config file not found: …` | create `~/.config/alpr/config.toml` ([Configuration](#configuration)) |
-| `no token in the Keychain for keychain:…` | run `alpr auth set <profile>` |
+| `config file not found: …` | create `~/.config/ale-pr/config.toml` ([Configuration](#configuration)) |
+| `no token in the Keychain for keychain:…` | run `ale-pr auth set <profile>` |
 | `environment variable … is not set or empty` | export the variable the `env:` reference names |
-| `… HTTP 401 …` (`auth_invalid`) | the token is wrong or expired; create a new one and run `alpr auth set` again |
+| `… HTTP 401 …` (`auth_invalid`) | the token is wrong or expired; create a new one and run `ale-pr auth set` again |
 | `… HTTP 403 …` (`permission_denied`) | the token lacks a scope or permission ([Tokens](#tokens)) |
 | `no profile matches …` | add a `match` pattern for the repository, or pass `--profile` |
-| `can't read the origin remote …` | run alpr inside a git repository, or pass `--repo host/owner/repo` |
+| `can't read the origin remote …` | run ale-pr inside a git repository, or pass `--repo host/owner/repo` |
 
 ## Shell completion
 
-`alpr completion <shell>` prints a completion script for `bash`, `zsh`, `fish` or `powershell`. For zsh, add this to `~/.zshrc`:
+`ale-pr completion <shell>` prints a completion script for `bash`, `zsh`, `fish` or `powershell`. For zsh, add this to `~/.zshrc`:
 
 ```sh
-source <(alpr completion zsh)
+source <(ale-pr completion zsh)
 ```
 
 ## Development

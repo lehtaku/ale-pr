@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/lehtaku/alpr/internal/cli"
+	"github.com/lehtaku/ale-pr/internal/cli"
 )
 
 func main() {

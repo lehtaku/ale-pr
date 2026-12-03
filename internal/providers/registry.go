@@ -1,10 +1,10 @@
 package providers
 
 import (
-	"github.com/lehtaku/alpr/internal/config"
-	"github.com/lehtaku/alpr/internal/domain"
-	"github.com/lehtaku/alpr/internal/providers/bitbucketcloud"
-	"github.com/lehtaku/alpr/internal/providers/github"
+	"github.com/lehtaku/ale-pr/internal/config"
+	"github.com/lehtaku/ale-pr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/providers/bitbucketcloud"
+	"github.com/lehtaku/ale-pr/internal/providers/github"
 )
 
 // New returns the adapter for a provider name from config.toml; an empty baseURL means the platform default.

@@ -60,9 +60,9 @@ func prConfig(t *testing.T) {
 provider = "bitbucket-cloud"
 base_url = "`+server.URL+`/2.0"
 match    = ["bitbucket.org/ws/*"]
-token    = "env:ALPR_TEST_BITBUCKET"
+token    = "env:ALE_PR_TEST_BITBUCKET"
 `)
-	t.Setenv("ALPR_TEST_BITBUCKET", "good-bitbucket")
+	t.Setenv("ALE_PR_TEST_BITBUCKET", "good-bitbucket")
 }
 
 func TestPRShowText(t *testing.T) {
@@ -227,7 +227,7 @@ func TestPRListAllRepos(t *testing.T) {
 	prConfig(t)
 	code, stdout, stderr := runArgs("pr", "list", "--all-repos", "--limit", "1")
 	if code != 4 || !strings.Contains(stdout, "[draft] Draft idea") || strings.Contains(stdout, "Add parser") ||
-		!strings.HasPrefix(stderr, "alpr: bitbucket.org/ws/broken: GET ") || !strings.HasSuffix(stderr, "Resource not found\n") ||
+		!strings.HasPrefix(stderr, "ale-pr: bitbucket.org/ws/broken: GET ") || !strings.HasSuffix(stderr, "Resource not found\n") ||
 		strings.Count(stderr, "\n") != 1 {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}

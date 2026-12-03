@@ -10,9 +10,9 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/lehtaku/alpr/internal/config"
-	"github.com/lehtaku/alpr/internal/domain"
-	"github.com/lehtaku/alpr/internal/services"
+	"github.com/lehtaku/ale-pr/internal/config"
+	"github.com/lehtaku/ale-pr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/services"
 )
 
 // maxTokenInput caps how much piped input auth set reads.

@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/lehtaku/alpr/internal/domain"
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 // fakeSecurityStore replaces the security command with a script that keeps items as files: `-i` stores the
@@ -45,16 +45,16 @@ exit 44
 func TestStoreRoundTrip(t *testing.T) {
 	dir := fakeSecurityStore(t)
 	token := `tok"en\with=specials`
-	if err := Store("keychain:alpr/work", token); err != nil {
+	if err := Store("keychain:ale-pr/work", token); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Resolve("keychain:alpr/work"); err != nil || got != token {
+	if got, err := Resolve("keychain:ale-pr/work"); err != nil || got != token {
 		t.Errorf("read back %q, %v", got, err)
 	}
 
 	// The token must reach security on stdin only; the arguments are just "-i".
 	command, err := os.ReadFile(filepath.Join(dir, "last-command"))
-	if err != nil || string(command) != `add-generic-password -U -s "alpr" -a "work" -w "tok\"en\\with=specials"`+"\n" {
+	if err != nil || string(command) != `add-generic-password -U -s "ale-pr" -a "work" -w "tok\"en\\with=specials"`+"\n" {
 		t.Errorf("command on stdin: %q, %v", command, err)
 	}
 }
@@ -74,8 +74,8 @@ func TestStoreRejects(t *testing.T) {
 		want       domain.Code
 	}{
 		{"env:GITHUB_TOKEN", "token", domain.CodeUsage},
-		{"keychain:alpr/work", "", domain.CodeUsage},
-		{"keychain:alpr/work", "two\nlines", domain.CodeUsage},
+		{"keychain:ale-pr/work", "", domain.CodeUsage},
+		{"keychain:ale-pr/work", "two\nlines", domain.CodeUsage},
 		{"not-a-reference", "token", domain.CodeConfigInvalid},
 	}
 	for _, tt := range tests {
