@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// prConfig serves Bitbucket pull request 42 of ws/repo with one inline thread, a listing of two open pull requests
+// prConfig serves the user {me}, approving as {me}, Bitbucket pull request 42 of ws/repo with one inline thread, a listing of two open pull requests
 // of which the first is a draft, and workspace ws with repositories repo and broken, whose listing fails. It writes
 // a config with a Bitbucket profile for ws/*.
 func prConfig(t *testing.T) {
@@ -31,6 +31,10 @@ func prConfig(t *testing.T) {
   "reviewers": [{"uuid": "{ann}", "nickname": "ann", "display_name": "Ann"}, {"uuid": "{bob}", "nickname": "bob", "display_name": "Bob"}],
   "participants": [{"user": {"uuid": "{ann}", "nickname": "ann", "display_name": "Ann"}, "role": "REVIEWER", "approved": true, "state": "approved"}]
 }`))
+		case r.URL.Path == "/2.0/user":
+			_, _ = w.Write([]byte(`{"uuid": "{me}", "nickname": "me", "display_name": "Me"}`))
+		case r.Method == http.MethodPost && r.URL.Path == prPath+"/approve":
+			_, _ = w.Write([]byte(`{"user": {"uuid": "{me}"}, "role": "PARTICIPANT", "approved": true, "state": "approved"}`))
 		case r.URL.Path == "/2.0/repositories/ws":
 			_, _ = w.Write([]byte(`{"values": [{"slug": "broken"}, {"slug": "repo"}]}`))
 		case r.URL.Path == "/2.0/repositories/ws/repo/pullrequests" && r.URL.Query().Get("q") == `state = "OPEN"`:
@@ -256,5 +260,37 @@ func TestPRListAllReposWithRepo(t *testing.T) {
 	code, stdout, stderr := runArgs("pr", "list", "--all-repos", "--repo", "bitbucket.org/ws/repo")
 	if code != 2 || stdout != "" || !strings.Contains(stderr, "--all-repos and --repo can't be combined") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRApprove(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "approve", "42", "--repo", "bitbucket.org/ws/repo")
+	if code != 0 || stderr != "" || stdout != "Approved bitbucket.org/ws/repo#42.\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRApproveDryRun(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "approve", "42", "--repo", "bitbucket.org/ws/repo", "--dry-run")
+	if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "Would approve bitbucket.org/ws/repo#42 by sending:\n  POST http://") ||
+		!strings.HasSuffix(stdout, "/2.0/repositories/ws/repo/pullrequests/42/approve\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRApproveJSON(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "approve", "42", "--repo", "bitbucket.org/ws/repo", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout isn't JSON: %v\n%s", err, stdout)
+	}
+	if got["repo"] != "bitbucket.org/ws/repo" || got["id"] != "42" || got["result"] != "approved" || got["requests"] == nil {
+		t.Errorf("stdout:\n%s", stdout)
 	}
 }

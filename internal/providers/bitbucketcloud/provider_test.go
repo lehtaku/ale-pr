@@ -348,3 +348,65 @@ func TestPullRequestsInListingFails(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 }
+
+func TestApprovalRequests(t *testing.T) {
+	tests := []struct {
+		name, state, participant string
+		want                     domain.ApproveOutcome
+		wantRequests             []string
+	}{
+		{"not reviewed", "OPEN", "", domain.OutcomeWouldApprove, []string{"POST /approve"}},
+		{"changes requested", "OPEN", `{"user": {"uuid": "{me}"}, "role": "REVIEWER", "approved": false, "state": "changes_requested"}`,
+			domain.OutcomeWouldApprove, []string{"DELETE /request-changes", "POST /approve"}},
+		{"already approved", "OPEN", `{"user": {"uuid": "{me}"}, "role": "REVIEWER", "approved": true, "state": "approved"}`,
+			domain.OutcomeAlreadyApproved, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := approvalServer(t, tt.state, tt.participant)
+			result, err := New(server.URL+"/2.0", "secret").ApprovalRequests(context.Background(), "ws", "repo", "42")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range result.Requests {
+				if r.Body != nil {
+					t.Errorf("body %v", r.Body)
+				}
+				got = append(got, r.Method+" "+strings.TrimPrefix(r.URL, server.URL+"/2.0/repositories/ws/repo/pullrequests/42"))
+			}
+			if result.Repo != "bitbucket.org/ws/repo" || result.ID != "42" || result.Result != tt.want || !slices.Equal(got, tt.wantRequests) {
+				t.Errorf("result %+v, requests %v", result, got)
+			}
+		})
+	}
+}
+
+func TestApprovalRequestsRejectsMerged(t *testing.T) {
+	server := approvalServer(t, "MERGED", "")
+	_, err := New(server.URL+"/2.0", "secret").ApprovalRequests(context.Background(), "ws", "repo", "42")
+	var domainErr *domain.Error
+	if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeUsage || !strings.Contains(domainErr.Message, "is merged") {
+		t.Errorf("error %v", err)
+	}
+}
+
+// approvalServer serves the user {me} and pull request ws/repo#42 in state with an optional participant.
+func approvalServer(t *testing.T, state, participant string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method != http.MethodGet:
+			http.Error(w, "unexpected write", http.StatusTeapot)
+		case r.URL.Path == "/2.0/user":
+			_, _ = w.Write([]byte(`{"uuid": "{me}", "nickname": "me", "display_name": "Me"}`))
+		case r.URL.Path == "/2.0/repositories/ws/repo/pullrequests/42":
+			_, _ = fmt.Fprintf(w, `{"id": 42, "state": %q, "destination": {"repository": {"full_name": "ws/repo"}},
+  "participants": [%s]}`, state, participant)
+		default:
+			http.Error(w, "unexpected request", http.StatusTeapot)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}

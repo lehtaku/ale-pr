@@ -60,6 +60,43 @@ func (p *Provider) PullRequest(ctx context.Context, owner, repo, id string) (dom
 	return mapPullRequest(pr, reviews, comments, threads), nil
 }
 
+// ApprovalRequests plans approving pull request id of owner/repo as the token's user, pinned to the head commit it
+// read.
+func (p *Provider) ApprovalRequests(ctx context.Context, owner, repo, id string) (domain.ApproveResult, error) {
+	number, err := strconv.Atoi(id)
+	if err != nil {
+		return domain.ApproveResult{}, domain.Errorf(domain.CodeUsage, "%q is not a pull request number", id)
+	}
+	me, err := p.client.currentUser(ctx)
+	if err != nil {
+		return domain.ApproveResult{}, err
+	}
+	pr, err := p.client.pullRequest(ctx, owner, repo, number)
+	if err != nil {
+		return domain.ApproveResult{}, err
+	}
+	if state := mapState(pr.State, pr.Merged); state != domain.PullRequestOpen {
+		return domain.ApproveResult{}, domain.Errorf(domain.CodeUsage, "pull request %s is %s; only open pull requests can be approved", id, state)
+	}
+	reviews, err := p.client.reviews(ctx, owner, repo, number)
+	if err != nil {
+		return domain.ApproveResult{}, err
+	}
+	result := domain.ApproveResult{Repo: webHost(pr.HTMLURL) + "/" + pr.Base.Repo.FullName, ID: strconv.Itoa(pr.Number), Requests: []domain.Request{}}
+	if reviewStatusOf(reviews, me.ID) == domain.ReviewApproved {
+		result.Result = domain.OutcomeAlreadyApproved
+		return result, nil
+	}
+	result.Result = domain.OutcomeWouldApprove
+	result.Requests = []domain.Request{p.client.approveRequest(owner, repo, number, pr.Head.SHA)}
+	return result, nil
+}
+
+// Send sends requests in order.
+func (p *Provider) Send(ctx context.Context, requests []domain.Request) error {
+	return p.client.http.Send(ctx, requests)
+}
+
 // PullRequests returns at most limit open pull requests of owner/repo, most recently updated first. A reviewer
 // ("@me" or a login) keeps those the user is asked to review, directly or through a team, or has reviewed; unapproved
 // also drops those whose latest approving, changes-requested or dismissed review by the user is an approval.

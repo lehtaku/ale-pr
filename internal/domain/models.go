@@ -99,6 +99,30 @@ type PullRequest struct {
 	Threads     []Thread   `json:"threads"`
 }
 
+// Request is an HTTP request a write command sends, or would send in a dry run.
+type Request struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
+	Body   any    `json:"body"`
+}
+
+// ApproveOutcome is what pr approve did.
+type ApproveOutcome string
+
+const (
+	OutcomeApproved        ApproveOutcome = "approved"
+	OutcomeWouldApprove    ApproveOutcome = "would_approve"
+	OutcomeAlreadyApproved ApproveOutcome = "already_approved"
+)
+
+// ApproveResult is the result of pr approve. Requests is filled only for would_approve.
+type ApproveResult struct {
+	Repo     string         `json:"repo"`
+	ID       string         `json:"id"`
+	Result   ApproveOutcome `json:"result"`
+	Requests []Request      `json:"requests"`
+}
+
 // FormatTime formats t as a UTC RFC 3339 timestamp with second precision.
 func FormatTime(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(time.RFC3339)

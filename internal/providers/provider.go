@@ -19,4 +19,9 @@ type PrProvider interface {
 	// PullRequestsIn returns open pull requests, at most limit per repository, across the owner's repositories whose
 	// names match repoPattern (see domain.MatchName). Failures in single repositories come back as error items.
 	PullRequestsIn(ctx context.Context, owner, repoPattern, reviewer string, unapproved bool, limit int) ([]domain.PullRequestSummary, []domain.ErrorItem, error)
+	// ApprovalRequests plans approving open pull request id of owner/repo as the token's user: would_approve with the
+	// requests to send, or already_approved with none. It sends nothing.
+	ApprovalRequests(ctx context.Context, owner, repo, id string) (domain.ApproveResult, error)
+	// Send sends requests that a planning method returned, in order.
+	Send(ctx context.Context, requests []domain.Request) error
 }

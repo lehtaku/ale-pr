@@ -241,6 +241,12 @@ func (c *client) reviews(ctx context.Context, owner, repo string, number int) ([
 	return reviews, err
 }
 
+// approveRequest returns the request that approves a pull request at commit headSHA.
+func (c *client) approveRequest(owner, repo string, number int, headSHA string) domain.Request {
+	return c.http.NewRequest(http.MethodPost, fmt.Sprintf("%s/pulls/%d/reviews", repoPath(owner, repo), number),
+		map[string]string{"event": "APPROVE", "commit_id": headSHA})
+}
+
 // issueComments returns the pull request's conversation comments, oldest first.
 func (c *client) issueComments(ctx context.Context, owner, repo string, number int) ([]apiIssueComment, error) {
 	var comments []apiIssueComment

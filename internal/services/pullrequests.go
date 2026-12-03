@@ -14,16 +14,49 @@ import (
 
 // ShowPullRequest returns pull request id of repo (host/owner/repo), using the named profile or the one matching repo.
 func ShowPullRequest(ctx context.Context, cfg *config.Config, profileName, repo, id string) (domain.PullRequest, error) {
-	number, err := strconv.Atoi(id)
-	if err != nil || number < 1 {
-		return domain.PullRequest{}, domain.Errorf(domain.CodeUsage, "%q is not a pull request number", id)
+	number, err := pullRequestNumber(id)
+	if err != nil {
+		return domain.PullRequest{}, err
 	}
 	provider, err := providerFor(cfg, profileName, repo)
 	if err != nil {
 		return domain.PullRequest{}, err
 	}
 	segments := strings.Split(repo, "/")
-	return provider.PullRequest(ctx, segments[1], segments[2], strconv.Itoa(number))
+	return provider.PullRequest(ctx, segments[1], segments[2], number)
+}
+
+// ApprovePullRequest approves pull request id of repo (host/owner/repo) as the token's user; with dryRun it only
+// reports the requests it would send. A pull request the user has already approved is left as it is.
+func ApprovePullRequest(ctx context.Context, cfg *config.Config, profileName, repo, id string, dryRun bool) (domain.ApproveResult, error) {
+	number, err := pullRequestNumber(id)
+	if err != nil {
+		return domain.ApproveResult{}, err
+	}
+	provider, err := providerFor(cfg, profileName, repo)
+	if err != nil {
+		return domain.ApproveResult{}, err
+	}
+	segments := strings.Split(repo, "/")
+	result, err := provider.ApprovalRequests(ctx, segments[1], segments[2], number)
+	if err != nil || result.Result != domain.OutcomeWouldApprove || dryRun {
+		return result, err
+	}
+	if err := provider.Send(ctx, result.Requests); err != nil {
+		return domain.ApproveResult{}, err
+	}
+	result.Result = domain.OutcomeApproved
+	result.Requests = []domain.Request{}
+	return result, nil
+}
+
+// pullRequestNumber checks that id is a positive number and returns it without leading zeros or signs.
+func pullRequestNumber(id string) (string, error) {
+	number, err := strconv.Atoi(id)
+	if err != nil || number < 1 {
+		return "", domain.Errorf(domain.CodeUsage, "%q is not a pull request number", id)
+	}
+	return strconv.Itoa(number), nil
 }
 
 // PullRequestList is the result of ListPullRequests; Errors lists failures that didn't stop the listing.

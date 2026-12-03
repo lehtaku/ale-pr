@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/lehtaku/ale-pr/internal/domain"
@@ -115,6 +116,36 @@ func (p *Provider) openPullRequests(ctx context.Context, workspace, slug, review
 		summaries = append(summaries, mapSummary(pr))
 	}
 	return summaries, nil
+}
+
+// ApprovalRequests plans approving pull request id of workspace/slug as the token's user. A change request of that
+// user is removed first.
+func (p *Provider) ApprovalRequests(ctx context.Context, workspace, slug, id string) (domain.ApproveResult, error) {
+	me, err := p.client.currentUser(ctx)
+	if err != nil {
+		return domain.ApproveResult{}, err
+	}
+	pr, err := p.client.pullRequest(ctx, workspace, slug, id)
+	if err != nil {
+		return domain.ApproveResult{}, err
+	}
+	if state := mapState(pr.State); state != domain.PullRequestOpen {
+		return domain.ApproveResult{}, domain.Errorf(domain.CodeUsage, "pull request %s is %s; only open pull requests can be approved", id, state)
+	}
+	result := domain.ApproveResult{Repo: host + "/" + pr.Destination.Repository.FullName, ID: strconv.Itoa(pr.ID), Requests: []domain.Request{}}
+	status := reviewStatusOf(pr.Participants, me.UUID)
+	if status == domain.ReviewApproved {
+		result.Result = domain.OutcomeAlreadyApproved
+		return result, nil
+	}
+	result.Result = domain.OutcomeWouldApprove
+	result.Requests = p.client.approveRequests(workspace, slug, id, status == domain.ReviewChangesRequested)
+	return result, nil
+}
+
+// Send sends requests in order.
+func (p *Provider) Send(ctx context.Context, requests []domain.Request) error {
+	return p.client.http.Send(ctx, requests)
 }
 
 // reviewerUUID resolves "@me" to the token's account UUID and checks that anything else is an account UUID; no

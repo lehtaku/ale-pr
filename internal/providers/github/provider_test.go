@@ -481,3 +481,74 @@ func TestPullRequestsInRejectsNames(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalRequests(t *testing.T) {
+	tests := []struct {
+		name, state, reviews string
+		merged               bool
+		want                 domain.ApproveOutcome
+	}{
+		{"approval dismissed", "open", `[{"id": 1, "user": {"id": 7}, "state": "APPROVED"}, {"id": 2, "user": {"id": 7}, "state": "DISMISSED"},
+  {"id": 3, "user": {"id": 8}, "state": "APPROVED"}]`, false, domain.OutcomeWouldApprove},
+		{"changes requested", "open", `[{"id": 1, "user": {"id": 7}, "state": "CHANGES_REQUESTED"}, {"id": 2, "user": {"id": 7}, "state": "COMMENTED"}]`,
+			false, domain.OutcomeWouldApprove},
+		{"already approved", "open", `[{"id": 1, "user": {"id": 7}, "state": "CHANGES_REQUESTED"}, {"id": 2, "user": {"id": 7}, "state": "APPROVED"},
+  {"id": 3, "user": {"id": 7}, "state": "COMMENTED"}]`, false, domain.OutcomeAlreadyApproved},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := githubApprovalServer(t, tt.state, tt.merged, tt.reviews)
+			result, err := New(server.URL, "secret").ApprovalRequests(context.Background(), "o", "r", "5")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Repo != "github.com/o/r" || result.ID != "5" || result.Result != tt.want {
+				t.Fatalf("result %+v", result)
+			}
+			if tt.want == domain.OutcomeAlreadyApproved {
+				if len(result.Requests) != 0 {
+					t.Errorf("requests %+v", result.Requests)
+				}
+				return
+			}
+			body, _ := json.Marshal(result.Requests[0].Body)
+			if len(result.Requests) != 1 || result.Requests[0].Method != http.MethodPost ||
+				result.Requests[0].URL != server.URL+"/repos/o/r/pulls/5/reviews" || string(body) != `{"commit_id":"sha5","event":"APPROVE"}` {
+				t.Errorf("requests %+v, body %s", result.Requests, body)
+			}
+		})
+	}
+}
+
+func TestApprovalRequestsRejectsClosed(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		server := githubApprovalServer(t, "closed", merged, `[]`)
+		_, err := New(server.URL, "secret").ApprovalRequests(context.Background(), "o", "r", "5")
+		var domainErr *domain.Error
+		if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeUsage || !strings.Contains(domainErr.Message, "only open pull requests") {
+			t.Errorf("merged %v: error %v", merged, err)
+		}
+	}
+}
+
+// githubApprovalServer serves the user 7 and pull request o/r#5 in state with reviews.
+func githubApprovalServer(t *testing.T, state string, merged bool, reviews string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method != http.MethodGet:
+			http.Error(w, "unexpected write", http.StatusTeapot)
+		case r.URL.Path == "/user":
+			_, _ = w.Write([]byte(`{"id": 7, "login": "me"}`))
+		case r.URL.Path == "/repos/o/r/pulls/5":
+			_, _ = fmt.Fprintf(w, `{"number": 5, "html_url": "https://github.com/o/r/pull/5", "state": %q, "merged": %v,
+  "head": {"ref": "feature", "sha": "sha5"}, "base": {"ref": "main", "repo": {"full_name": "o/r"}}}`, state, merged)
+		case r.URL.Path == "/repos/o/r/pulls/5/reviews":
+			_, _ = w.Write([]byte(reviews))
+		default:
+			http.Error(w, "unexpected request", http.StatusTeapot)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}

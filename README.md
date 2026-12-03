@@ -4,7 +4,7 @@ A command-line tool for routine code-review work on pull requests across Git hos
 
 Supported platforms: Bitbucket Cloud and GitHub.
 
-**Status:** early development. Working so far: `auth set`, `auth test`, `pr show` and `pr list`. The planned interface is in [docs/spec.md](docs/spec.md); see [Not implemented yet](#not-implemented-yet).
+**Status:** early development. Working so far: `auth set`, `auth test`, `pr show`, `pr list` and `pr approve`. The planned interface is in [docs/spec.md](docs/spec.md); see [Not implemented yet](#not-implemented-yet).
 
 ## Install
 
@@ -46,10 +46,10 @@ Create an API token with scopes at [Atlassian account → Security → API token
 |---|---|
 | `read:user:bitbucket` | `auth test`, and `@me` in later commands |
 | `read:pullrequest:bitbucket` | `pr show`, `pr list`; later `pr comment` and the diff-line check |
-| `write:pullrequest:bitbucket` | later `pr unblock` (removing your change request) |
+| `write:pullrequest:bitbucket` | `pr approve`; later `pr unblock` (removing your change request) |
 | `read:repository:bitbucket` | `pr list --all-repos` (listing a workspace's repositories) |
 
-The scopes per endpoint come from Bitbucket's OpenAPI description. For the commands that work today, the first two and `read:repository:bitbucket` are enough.
+The scopes per endpoint come from Bitbucket's OpenAPI description. The commands that work today need all four.
 
 ### GitHub
 
@@ -58,7 +58,7 @@ Create a [fine-grained personal access token](https://github.com/settings/person
 | Permission | Used by |
 |---|---|
 | Metadata: read (added automatically) | every command |
-| Pull requests: read and write | `pr show`, `pr list`; later `pr comment` and `pr unblock` (write is needed for commenting and dismissing your review) |
+| Pull requests: read and write | `pr show`, `pr list`, `pr approve`; later `pr comment` and `pr unblock` (write is needed for approving, commenting and dismissing your review) |
 
 `auth test` works with any valid token. No Issues permission is needed: `pr show` reads conversation comments with the Pull requests permission.
 
@@ -202,6 +202,28 @@ bitbucket.org/<ws>/<repo>  42  Add parser          Your Name    2026-10-31T09:15
 - `--unapproved` keeps pull requests where you requested changes or haven't reviewed yet. On GitHub, your latest approving, changes-requested or dismissed review counts, so a dismissed approval is listed again.
 - `--all-repos` on GitHub runs one search per `match` pattern. On Bitbucket it lists the workspace's repositories and queries each matching one, 8 at a time: a pattern such as `bitbucket.org/<workspace>/*` costs one request per repository in the workspace, so narrow patterns are faster. Patterns with a wildcard in the owner (`github.com/*/repo`) can't be listed.
 - If some repositories or profiles fail, the others are still listed. Each failure is printed to stderr as `ale-pr: <repository or profile>: <message>` (or listed in `errors` with `--json`), and the exit code is that of the first failure.
+
+### `ale-pr pr approve <id>`
+
+Approves a pull request as you. If you had requested changes, the approval replaces your change request.
+
+```sh
+ale-pr pr approve 42                 # inside a clone of the repository
+ale-pr pr approve 42 --dry-run       # show the requests without sending them
+ale-pr pr approve 42 --repo github.com/<owner>/<repo> --json
+```
+
+```
+Approved bitbucket.org/<ws>/<repo>#42.
+```
+
+| Flag | Meaning |
+|---|---|
+| `--dry-run` | do the reads and checks, print the HTTP requests that would be sent, and send nothing |
+
+- If you've already approved the pull request, nothing is sent and the command still succeeds (`already_approved` with `--json`).
+- On Bitbucket, a change request of yours is removed first, then the pull request is approved. On GitHub, the approving review is tied to the head commit ale-pr read, so a commit pushed in the meantime isn't approved unseen.
+- Merged and closed pull requests are refused (exit 2). GitHub doesn't let you approve your own pull request; that error comes from GitHub.
 
 ### Not implemented yet
 

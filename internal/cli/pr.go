@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -16,7 +17,7 @@ import (
 
 func newPRCommand(flags *globalFlags) *cobra.Command {
 	pr := &cobra.Command{Use: "pr", Short: "Work with pull requests"}
-	pr.AddCommand(newPRListCommand(flags), newPRShowCommand(flags))
+	pr.AddCommand(newPRApproveCommand(flags), newPRListCommand(flags), newPRShowCommand(flags))
 	return pr
 }
 
@@ -110,12 +111,68 @@ func newPRShowCommand(flags *globalFlags) *cobra.Command {
 	}
 }
 
+func newPRApproveCommand(flags *globalFlags) *cobra.Command {
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   "approve <id>",
+		Short: "Approve a pull request as yourself, replacing your change request if you made one",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			repo, err := currentRepo(flags)
+			if err != nil {
+				return err
+			}
+			result, err := services.ApprovePullRequest(cmd.Context(), cfg, flags.profile, repo, args[0], dryRun)
+			if err != nil {
+				return err
+			}
+			if flags.json {
+				return writeJSON(cmd.OutOrStdout(), result)
+			}
+			return writeApproveResult(cmd.OutOrStdout(), result)
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the requests that would be sent and send nothing")
+	return cmd
+}
+
 // currentRepo returns --repo, or host/owner/repo of the current directory's origin remote.
 func currentRepo(flags *globalFlags) (string, error) {
 	if flags.repo != "" {
 		return gitinfo.ParseRepo(flags.repo)
 	}
 	return gitinfo.OriginRepo(".")
+}
+
+func writeApproveResult(w io.Writer, result domain.ApproveResult) error {
+	target := result.Repo + "#" + result.ID
+	switch result.Result {
+	case domain.OutcomeAlreadyApproved:
+		_, err := fmt.Fprintf(w, "Already approved %s; nothing sent.\n", target)
+		return err
+	case domain.OutcomeWouldApprove:
+		var b strings.Builder
+		fmt.Fprintf(&b, "Would approve %s by sending:\n", target)
+		for _, r := range result.Requests {
+			fmt.Fprintf(&b, "  %s %s", r.Method, r.URL)
+			if r.Body != nil {
+				body, err := json.Marshal(r.Body)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(&b, " %s", body)
+			}
+			b.WriteString("\n")
+		}
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	_, err := fmt.Fprintf(w, "Approved %s.\n", target)
+	return err
 }
 
 func writePullRequestList(w io.Writer, prs []domain.PullRequestSummary) error {

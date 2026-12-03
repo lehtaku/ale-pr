@@ -9,12 +9,13 @@
 | `auth set`, `auth test` | 1 | store a token; check that tokens work |
 | `pr show` | 1 | pull request details, reviewers and comment threads |
 | `pr list` | 2 | open pull requests, optionally only where a user is a reviewer |
-| `pr comment` | 3 | post a comment on a pull request |
-| `pr unblock` | 4 | clear my "changes requested" status when rule B holds (§5.6) |
+| `pr approve` | 3 | approve a pull request as myself (§5.7) |
+| `pr comment` | 4 | post a comment on a pull request |
+| `pr unblock` | 5 | clear my "changes requested" status when rule B holds (§5.6) |
 
 Platforms: Bitbucket Cloud and GitHub.
 
-Not in v1: draft comments, resolving or reopening threads, approving, file-level comments, GitHub team reviewers, other platforms.
+Not in v1: draft comments, resolving or reopening threads, withdrawing an approval, file-level comments, GitHub team reviewers, other platforms.
 
 Out of scope: tickets and ticket trackers, a local database or sync, automated reviews, and a UI. ale-pr only reads and manages pull requests and keeps no state of its own; other tools can build on its `--json` output.
 
@@ -250,6 +251,25 @@ UnblockResult {
 - Every result exits 0; only errors use other codes.
 - Bitbucket removes my change request. GitHub dismisses my changes-requested review with the message "Unblocked by ale-pr: my review threads are resolved and new commits were pushed" (Q2). Dismissing needs write access, and protected branches can restrict it; a refusal exits 3.
 
+### 5.7 `ale-pr pr approve <id> [--dry-run]`
+
+Approves an open pull request as the token's user.
+
+```
+ApproveResult {
+  repo:     string
+  id:       string
+  result:   "approved" | "would_approve" | "already_approved"
+  requests: [{ method, url, body }]      // filled for would_approve
+}
+```
+
+- `already_approved`: my status (as `pr show` maps it, §4) is already `approved`, so nothing is sent.
+- If my status is `changes_requested`, approving replaces it. Bitbucket first removes my change request (`DELETE {pr}/request-changes`), then approves; if the approval fails after that, the change request stays removed. GitHub's new approving review supersedes my changes-requested one.
+- On GitHub the review is pinned to the head commit that was read (`commit_id`), so a commit pushed in between isn't approved unseen.
+- A merged or closed pull request is a usage error (exit 2). The platform's own refusals, such as GitHub's rule against approving your own pull request, come back as API errors.
+- Every result exits 0; only errors use other codes.
+
 ## 6. Exit codes and errors
 
 | Exit | Meaning | Error codes |
@@ -344,12 +364,13 @@ Bitbucket paths are relative to `https://api.bitbucket.org/2.0`, with `{pr}` = `
 | inline comment | `POST {pr}/comments` with `inline.path` and `inline.to` (new side) or `inline.from` (old side); `start_to` / `start_from` for ranges | `POST {pr}/comments` with `commit_id`, `path`, `line`, `side` (`RIGHT` new, `LEFT` old), `start_line`, `start_side` |
 | reply | `POST {pr}/comments` with `parent.id` | `POST {pr}/comments/{comment_id}/replies` |
 | general comment | `POST {pr}/comments` | `POST /repos/{owner}/{repo}/issues/{number}/comments` |
+| approve | `POST {pr}/approve` (no body; returns my `participant`) | `POST {pr}/reviews` with `event: APPROVE` and `commit_id` |
 | clear my change request | `DELETE {pr}/request-changes` | `PUT {pr}/reviews/{review_id}/dismissals` (`message` required) |
 | commits since my request | `GET {pr}/activity`: `update` entries carry the source commit | my review's `commit_id` compared with the head SHA |
 
 - Bitbucket returns `reviewers` only when a single pull request is fetched. The listing returns `participants` (with `role`, `approved` and `state`) when asked for with `fields=+values.participants`, so `--unapproved` filters locally without extra requests (verified 2026-12-03). BBQL can't filter on `participants.approved`, `participants.state` or `participants.user.uuid` (HTTP 400, verified 2026-12-03).
 - On GitHub, `--unapproved` adds `reviews(author: <login>, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1)` to the search nodes and filters locally; `@me` is resolved with `GET /user`.
-- Bitbucket's activity log includes change requests, but the docs show no example of that entry; its shape is confirmed in phase 4.
+- Bitbucket's activity log includes change requests, but the docs show no example of that entry; its shape is confirmed in phase 5.
 - Bitbucket ignores the `state` parameter when `q` is given, so the state goes into `q`. `reviewers.uuid` can be filtered on; `participants.uuid` can't (HTTP 400 "does not support filtering"). Both verified 2026-11-11.
 - The pull request listing returns at most 50 per page on Bitbucket and 100 per GraphQL page on GitHub.
 - GitHub's `review-involves:` also matches pull requests where only a team I belong to was requested, and keeps them after the review. GitHub search results can lag a few seconds behind new pull requests.

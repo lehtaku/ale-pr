@@ -88,6 +88,21 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (ht
 	return resp.Header, nil
 }
 
+// NewRequest describes a request to path, relative to BaseURL, for Send or a dry run.
+func (c *Client) NewRequest(method, path string, body any) domain.Request {
+	return domain.Request{Method: method, URL: c.absolute(path), Body: body}
+}
+
+// Send sends the requests in order, ignoring their responses, and stops at the first failure.
+func (c *Client) Send(ctx context.Context, requests []domain.Request) error {
+	for _, r := range requests {
+		if _, err := c.Do(ctx, r.Method, r.URL, r.Body, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *Client) httpClient() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
@@ -98,7 +113,7 @@ func (c *Client) httpClient() *http.Client {
 // resolve builds the request URL. Absolute URLs must point at the API host so the token never goes elsewhere.
 func (c *Client) resolve(path string) (string, error) {
 	if !strings.HasPrefix(path, "https://") && !strings.HasPrefix(path, "http://") {
-		return strings.TrimSuffix(c.BaseURL, "/") + "/" + strings.TrimPrefix(path, "/"), nil
+		return c.absolute(path), nil
 	}
 	target, err := url.Parse(path)
 	base, baseErr := url.Parse(c.BaseURL)
@@ -106,6 +121,10 @@ func (c *Client) resolve(path string) (string, error) {
 		return "", domain.Errorf(domain.CodeAPIError, "refusing to send credentials to %q: it isn't on the API host", path)
 	}
 	return path, nil
+}
+
+func (c *Client) absolute(path string) string {
+	return strings.TrimSuffix(c.BaseURL, "/") + "/" + strings.TrimPrefix(path, "/")
 }
 
 func statusError(method, target string, resp *http.Response) *domain.Error {

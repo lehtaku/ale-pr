@@ -135,6 +135,26 @@ func mapReviewers(requested []apiSimpleUser, reviews []apiReview) []domain.Revie
 	return result
 }
 
+// reviewStatusOf returns the status the user's latest approving, changes-requested or dismissed review sets, as
+// mapReviewers does; no such review is none.
+func reviewStatusOf(reviews []apiReview, userID int64) domain.ReviewStatus {
+	status := domain.ReviewNone
+	for _, r := range reviews {
+		if r.User == nil || r.User.ID != userID {
+			continue
+		}
+		switch r.State {
+		case "APPROVED":
+			status = domain.ReviewApproved
+		case "CHANGES_REQUESTED":
+			status = domain.ReviewChangesRequested
+		case "DISMISSED":
+			status = domain.ReviewNone
+		}
+	}
+	return status
+}
+
 // latestReviewStatus maps the search result's latest review, as mapReviewers does; no review is none.
 func latestReviewStatus(pr apiSearchPullRequest) domain.ReviewStatus {
 	if len(pr.Reviews.Nodes) == 0 {

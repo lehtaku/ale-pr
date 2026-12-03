@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/lehtaku/ale-pr/internal/domain"
 	"github.com/lehtaku/ale-pr/internal/transport"
 )
 
@@ -125,6 +126,16 @@ func (c *client) pullRequest(ctx context.Context, workspace, slug, id string) (a
 	var pr apiPullRequest
 	_, err := c.http.Do(ctx, http.MethodGet, pullRequestPath(workspace, slug, id), nil, &pr)
 	return pr, err
+}
+
+// approveRequests returns the requests that approve a pull request, after removing the user's change request when
+// removeChangeRequest is set.
+func (c *client) approveRequests(workspace, slug, id string, removeChangeRequest bool) []domain.Request {
+	var requests []domain.Request
+	if removeChangeRequest {
+		requests = append(requests, c.http.NewRequest(http.MethodDelete, pullRequestPath(workspace, slug, id)+"/request-changes", nil))
+	}
+	return append(requests, c.http.NewRequest(http.MethodPost, pullRequestPath(workspace, slug, id)+"/approve", nil))
 }
 
 // repositorySlugs returns the slug of every repository in the workspace that the token can read.
