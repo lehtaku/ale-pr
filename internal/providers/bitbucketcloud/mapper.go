@@ -80,6 +80,16 @@ func mapReviewers(reviewers []apiUser, participants []apiParticipant) []domain.R
 	return result
 }
 
+// reviewStatusOf returns the status of the participant with the account UUID; a non-participant is none.
+func reviewStatusOf(participants []apiParticipant, uuid string) domain.ReviewStatus {
+	for _, p := range participants {
+		if p.User.UUID == uuid {
+			return participantStatus(p)
+		}
+	}
+	return domain.ReviewNone
+}
+
 func participantStatus(p apiParticipant) domain.ReviewStatus {
 	switch {
 	case p.State != nil && *p.State == "changes_requested":

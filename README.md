@@ -180,6 +180,7 @@ Lists open pull requests in the repository, or with `--all-repos` in every repos
 alpr pr list                        # inside a clone of the repository
 alpr pr list --reviewer @me         # only the ones you're reviewing
 alpr pr list --all-repos --reviewer @me                # your review queue across all profiles
+alpr pr list --all-repos --reviewer @me --unapproved   # ...without the ones you've already approved
 alpr pr list --all-repos --profile work --limit 10 --json
 ```
 
@@ -192,11 +193,13 @@ bitbucket.org/<ws>/<repo>  42  Add parser          Your Name    2026-10-31T09:15
 | Flag | Meaning |
 |---|---|
 | `--reviewer <user>` | only pull requests this user is reviewing: `@me`, a GitHub login, or a Bitbucket account UUID (`{…}`, shown as `id` by `alpr auth test --json`) |
+| `--unapproved` | with `--reviewer`, leave out pull requests the user has approved |
 | `--limit <n>` | at most n pull requests (default 50) |
 | `--all-repos` | every repository the `match` patterns cover, for all profiles or only `--profile`; can't be combined with `--repo` |
 
 - On GitHub, `--reviewer` matches pull requests where the user is requested (directly or through a team) or has already submitted a review. New pull requests can take a few seconds to show up in GitHub's search.
 - On Bitbucket, `--reviewer` matches only pull requests where the user is a requested reviewer. Bitbucket can't search by participant, so a pull request you approved or commented on without being added as a reviewer isn't listed.
+- `--unapproved` keeps pull requests where you requested changes or haven't reviewed yet. On GitHub, your latest approving, changes-requested or dismissed review counts, so a dismissed approval is listed again.
 - `--all-repos` on GitHub runs one search per `match` pattern. On Bitbucket it lists the workspace's repositories and queries each matching one, 8 at a time: a pattern such as `bitbucket.org/<workspace>/*` costs one request per repository in the workspace, so narrow patterns are faster. Patterns with a wildcard in the owner (`github.com/*/repo`) can't be listed.
 - If some repositories or profiles fail, the others are still listed. Each failure is printed to stderr as `alpr: <repository or profile>: <message>` (or listed in `errors` with `--json`), and the exit code is that of the first failure.
 

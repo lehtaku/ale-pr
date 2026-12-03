@@ -61,15 +61,16 @@ func (p *Provider) PullRequest(ctx context.Context, owner, repo, id string) (dom
 }
 
 // PullRequests returns at most limit open pull requests of owner/repo, most recently updated first. A reviewer
-// ("@me" or a login) keeps those the user is asked to review, directly or through a team, or has reviewed.
-func (p *Provider) PullRequests(ctx context.Context, owner, repo, reviewer string, limit int) ([]domain.PullRequestSummary, error) {
-	return p.search(ctx, fmt.Sprintf("repo:%s/%s", owner, repo), reviewer, limit, nil)
+// ("@me" or a login) keeps those the user is asked to review, directly or through a team, or has reviewed; unapproved
+// also drops those whose latest approving, changes-requested or dismissed review by the user is an approval.
+func (p *Provider) PullRequests(ctx context.Context, owner, repo, reviewer string, unapproved bool, limit int) ([]domain.PullRequestSummary, error) {
+	return p.search(ctx, fmt.Sprintf("repo:%s/%s", owner, repo), reviewer, unapproved, limit, nil)
 }
 
 // PullRequestsIn returns at most limit open pull requests across the owner's repositories whose names match
 // repoPattern, most recently updated first. It runs one search over the owner's repositories and filters the results
 // locally when repoPattern is a partial pattern such as "team-*", so it never reports per-repository errors.
-func (p *Provider) PullRequestsIn(ctx context.Context, owner, repoPattern, reviewer string, limit int) ([]domain.PullRequestSummary, []domain.ErrorItem, error) {
+func (p *Provider) PullRequestsIn(ctx context.Context, owner, repoPattern, reviewer string, unapproved bool, limit int) ([]domain.PullRequestSummary, []domain.ErrorItem, error) {
 	if !login.MatchString(owner) {
 		return nil, nil, domain.Errorf(domain.CodeConfigInvalid, "%q is not a GitHub owner", owner)
 	}
@@ -80,11 +81,11 @@ func (p *Provider) PullRequestsIn(ctx context.Context, owner, repoPattern, revie
 		if !repoName.MatchString(repoPattern) {
 			return nil, nil, domain.Errorf(domain.CodeConfigInvalid, "%q is not a GitHub repository name", repoPattern)
 		}
-		prs, err = p.search(ctx, fmt.Sprintf("repo:%s/%s", owner, repoPattern), reviewer, limit, nil)
+		prs, err = p.search(ctx, fmt.Sprintf("repo:%s/%s", owner, repoPattern), reviewer, unapproved, limit, nil)
 	case repoPattern == "*":
-		prs, err = p.search(ctx, "user:"+owner, reviewer, limit, nil)
+		prs, err = p.search(ctx, "user:"+owner, reviewer, unapproved, limit, nil)
 	default:
-		prs, err = p.search(ctx, "user:"+owner, reviewer, limit, func(pr apiSearchPullRequest) bool {
+		prs, err = p.search(ctx, "user:"+owner, reviewer, unapproved, limit, func(pr apiSearchPullRequest) bool {
 			_, name, _ := strings.Cut(pr.Repository.NameWithOwner, "/")
 			return domain.MatchName(repoPattern, name)
 		})
@@ -93,8 +94,8 @@ func (p *Provider) PullRequestsIn(ctx context.Context, owner, repoPattern, revie
 }
 
 // search returns at most limit open pull requests within scope (a repo: or user: qualifier), most recently updated
-// first, optionally only those a reviewer is involved in.
-func (p *Provider) search(ctx context.Context, scope, reviewer string, limit int, keep func(apiSearchPullRequest) bool) ([]domain.PullRequestSummary, error) {
+// first, optionally only those a reviewer is involved in and, with unapproved, hasn't approved.
+func (p *Provider) search(ctx context.Context, scope, reviewer string, unapproved bool, limit int, keep func(apiSearchPullRequest) bool) ([]domain.PullRequestSummary, error) {
 	query := scope + " is:pr is:open sort:updated-desc"
 	if reviewer != "" {
 		if reviewer != "@me" && !login.MatchString(reviewer) {
@@ -102,7 +103,22 @@ func (p *Provider) search(ctx context.Context, scope, reviewer string, limit int
 		}
 		query += " review-involves:" + reviewer
 	}
-	prs, err := p.client.searchPullRequests(ctx, query, limit, keep)
+	var reviewsBy string
+	if unapproved && reviewer != "" {
+		reviewsBy = reviewer
+		if reviewer == "@me" {
+			me, err := p.client.currentUser(ctx)
+			if err != nil {
+				return nil, err
+			}
+			reviewsBy = me.Login
+		}
+		inScope := keep
+		keep = func(pr apiSearchPullRequest) bool {
+			return (inScope == nil || inScope(pr)) && latestReviewStatus(pr) != domain.ReviewApproved
+		}
+	}
+	prs, err := p.client.searchPullRequests(ctx, query, reviewsBy, limit, keep)
 	if err != nil {
 		return nil, err
 	}

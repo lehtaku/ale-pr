@@ -210,6 +210,7 @@ func TestPRListErrors(t *testing.T) {
 	}{
 		{"zero limit", []string{"pr", "list", "--repo", "bitbucket.org/ws/repo", "--limit", "0"}, 2, "--limit must be at least 1"},
 		{"bad reviewer", []string{"pr", "list", "--repo", "bitbucket.org/ws/repo", "--reviewer", "bob"}, 2, "account UUID"},
+		{"unapproved without reviewer", []string{"pr", "list", "--repo", "bitbucket.org/ws/repo", "--unapproved"}, 2, "--unapproved needs --reviewer"},
 		{"positional argument", []string{"pr", "list", "42", "--repo", "bitbucket.org/ws/repo"}, 2, "unknown command"},
 	}
 	for _, tt := range tests {

@@ -51,7 +51,8 @@ type apiParticipant struct {
 	State    *string `json:"state"` // approved, changes_requested or null
 }
 
-// apiPullRequest is a pull request. Only GET {pr} includes reviewers and participants; listings leave them out.
+// apiPullRequest is a pull request. Listings include participants only when asked for with fields and never include
+// reviewers.
 type apiPullRequest struct {
 	ID      int    `json:"id"`
 	Title   string `json:"title"`
@@ -153,12 +154,18 @@ const maxPageLen = 50
 
 // openPullRequests returns at most limit open pull requests, most recently updated first; a non-empty reviewerUUID
 // keeps those with that requested reviewer. The state is part of the query because a q parameter overrides state.
-func (c *client) openPullRequests(ctx context.Context, workspace, slug, reviewerUUID string, limit int) ([]apiPullRequest, error) {
+// A non-nil keep gets the participants, drops the pull requests it rejects, and the listing continues until limit are
+// kept.
+func (c *client) openPullRequests(ctx context.Context, workspace, slug, reviewerUUID string, limit int, keep func(apiPullRequest) bool) ([]apiPullRequest, error) {
 	query := `state = "OPEN"`
 	if reviewerUUID != "" {
 		query += fmt.Sprintf(` AND reviewers.uuid = "%s"`, reviewerUUID)
 	}
 	params := url.Values{"q": {query}, "sort": {"-updated_on"}, "pagelen": {strconv.Itoa(min(limit, maxPageLen))}}
+	if keep != nil {
+		params.Set("pagelen", strconv.Itoa(maxPageLen))
+		params.Set("fields", "+values.participants")
+	}
 	var prs []apiPullRequest
 	err := transport.Pages(pullRequestsPath(workspace, slug)+"?"+params.Encode(), func(path string) (string, error) {
 		var page struct {
@@ -168,7 +175,11 @@ func (c *client) openPullRequests(ctx context.Context, workspace, slug, reviewer
 		if _, err := c.http.Do(ctx, http.MethodGet, path, nil, &page); err != nil {
 			return "", err
 		}
-		prs = append(prs, page.Values...)
+		for _, pr := range page.Values {
+			if keep == nil || keep(pr) {
+				prs = append(prs, pr)
+			}
+		}
 		if len(prs) >= limit {
 			return "", nil
 		}

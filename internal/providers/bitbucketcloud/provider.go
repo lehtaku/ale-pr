@@ -48,19 +48,20 @@ func (p *Provider) PullRequest(ctx context.Context, workspace, slug, id string) 
 
 // PullRequests returns at most limit open pull requests of workspace/slug, most recently updated first. A reviewer
 // ("@me" or an account UUID) keeps those where the user is a requested reviewer; Bitbucket can't filter on
-// participants, so pull requests the user reviewed without being requested are left out.
-func (p *Provider) PullRequests(ctx context.Context, workspace, slug, reviewer string, limit int) ([]domain.PullRequestSummary, error) {
+// participants, so pull requests the user reviewed without being requested are left out. Unapproved also drops those
+// the reviewer has approved.
+func (p *Provider) PullRequests(ctx context.Context, workspace, slug, reviewer string, unapproved bool, limit int) ([]domain.PullRequestSummary, error) {
 	reviewerUUID, err := p.reviewerUUID(ctx, reviewer)
 	if err != nil {
 		return nil, err
 	}
-	return p.openPullRequests(ctx, workspace, slug, reviewerUUID, limit)
+	return p.openPullRequests(ctx, workspace, slug, reviewerUUID, unapproved, limit)
 }
 
 // PullRequestsIn returns open pull requests, at most limit per repository, across the workspace's repositories whose
 // slugs match repoPattern. It lists the workspace's repositories first, unless repoPattern names a single repository,
 // and then queries maxParallel repositories at a time.
-func (p *Provider) PullRequestsIn(ctx context.Context, workspace, repoPattern, reviewer string, limit int) ([]domain.PullRequestSummary, []domain.ErrorItem, error) {
+func (p *Provider) PullRequestsIn(ctx context.Context, workspace, repoPattern, reviewer string, unapproved bool, limit int) ([]domain.PullRequestSummary, []domain.ErrorItem, error) {
 	reviewerUUID, err := p.reviewerUUID(ctx, reviewer)
 	if err != nil {
 		return nil, nil, err
@@ -82,7 +83,7 @@ func (p *Provider) PullRequestsIn(ctx context.Context, workspace, repoPattern, r
 		wg.Go(func() {
 			running <- struct{}{}
 			defer func() { <-running }()
-			results[i], errs[i] = p.openPullRequests(ctx, workspace, slug, reviewerUUID, limit)
+			results[i], errs[i] = p.openPullRequests(ctx, workspace, slug, reviewerUUID, unapproved, limit)
 		})
 	}
 	wg.Wait()
@@ -98,8 +99,14 @@ func (p *Provider) PullRequestsIn(ctx context.Context, workspace, repoPattern, r
 	return summaries, items, nil
 }
 
-func (p *Provider) openPullRequests(ctx context.Context, workspace, slug, reviewerUUID string, limit int) ([]domain.PullRequestSummary, error) {
-	prs, err := p.client.openPullRequests(ctx, workspace, slug, reviewerUUID, limit)
+func (p *Provider) openPullRequests(ctx context.Context, workspace, slug, reviewerUUID string, unapproved bool, limit int) ([]domain.PullRequestSummary, error) {
+	var keep func(apiPullRequest) bool
+	if unapproved {
+		keep = func(pr apiPullRequest) bool {
+			return reviewStatusOf(pr.Participants, reviewerUUID) != domain.ReviewApproved
+		}
+	}
+	prs, err := p.client.openPullRequests(ctx, workspace, slug, reviewerUUID, limit, keep)
 	if err != nil {
 		return nil, err
 	}

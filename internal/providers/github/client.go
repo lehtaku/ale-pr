@@ -131,9 +131,15 @@ type apiSearchPullRequest struct {
 	Repository  struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
+	// Reviews holds one author's latest approving, changes-requested or dismissed review, when asked for.
+	Reviews struct {
+		Nodes []struct {
+			State string `json:"state"`
+		} `json:"nodes"`
+	} `json:"reviews"`
 }
 
-const searchPullRequestsQuery = `query($query: String!, $first: Int!, $cursor: String) {
+const searchPullRequestsQuery = `query($query: String!, $first: Int!, $cursor: String, $reviewer: String, $withReviews: Boolean!) {
   search(query: $query, type: ISSUE, first: $first, after: $cursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
@@ -141,6 +147,9 @@ const searchPullRequestsQuery = `query($query: String!, $first: Int!, $cursor: S
         number url title state isDraft headRefName baseRefName headRefOid createdAt updatedAt
         author { login ... on User { databaseId } ... on Bot { databaseId } }
         repository { nameWithOwner }
+        reviews(author: $reviewer, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1) @include(if: $withReviews) {
+          nodes { state }
+        }
       }
     }
   }
@@ -248,8 +257,9 @@ func (c *client) issueComments(ctx context.Context, owner, repo string, number i
 }
 
 // searchPullRequests returns at most limit pull requests matching a search query, in the order the query sorts them.
-// A non-nil keep drops the results it rejects, and the search continues until limit results are kept.
-func (c *client) searchPullRequests(ctx context.Context, query string, limit int, keep func(apiSearchPullRequest) bool) ([]apiSearchPullRequest, error) {
+// A non-empty reviewsBy adds that login's latest review to each result. A non-nil keep drops the results it rejects,
+// and the search continues until limit results are kept.
+func (c *client) searchPullRequests(ctx context.Context, query, reviewsBy string, limit int, keep func(apiSearchPullRequest) bool) ([]apiSearchPullRequest, error) {
 	var prs []apiSearchPullRequest
 	err := transport.Pages("", func(cursor string) (string, error) {
 		var data struct {
@@ -262,7 +272,8 @@ func (c *client) searchPullRequests(ctx context.Context, query string, limit int
 		if keep == nil {
 			first = min(limit-len(prs), maxSearchPage)
 		}
-		variables := map[string]any{"query": query, "first": first, "cursor": nullable(cursor)}
+		variables := map[string]any{"query": query, "first": first, "cursor": nullable(cursor),
+			"reviewer": nullable(reviewsBy), "withReviews": reviewsBy != ""}
 		if err := c.graphql(ctx, searchPullRequestsQuery, variables, &data); err != nil {
 			return "", err
 		}

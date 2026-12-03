@@ -202,7 +202,7 @@ func TestPullRequests(t *testing.T) {
 			}))
 			defer server.Close()
 
-			prs, err := New(server.URL+"/2.0", "secret").PullRequests(context.Background(), "ws", "repo", tt.reviewer, 3)
+			prs, err := New(server.URL+"/2.0", "secret").PullRequests(context.Background(), "ws", "repo", tt.reviewer, false, 3)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,10 +222,57 @@ func TestPullRequests(t *testing.T) {
 }
 
 func TestPullRequestsRejectsReviewer(t *testing.T) {
-	_, err := New("http://127.0.0.1:1", "secret").PullRequests(context.Background(), "ws", "repo", `x" OR state = "MERGED`, 50)
+	_, err := New("http://127.0.0.1:1", "secret").PullRequests(context.Background(), "ws", "repo", `x" OR state = "MERGED`, false, 50)
 	var domainErr *domain.Error
 	if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeUsage || !strings.Contains(domainErr.Message, "account UUID") {
 		t.Errorf("error %v", err)
+	}
+}
+
+func withParticipants(pr, participants string) string {
+	return strings.TrimSuffix(pr, "}") + `, "participants": [` + participants + `]}`
+}
+
+func TestPullRequestsUnapproved(t *testing.T) {
+	const (
+		meApproved = `{"user": {"uuid": "{me}"}, "role": "REVIEWER", "approved": true, "state": "approved"}`
+		meNone     = `{"user": {"uuid": "{me}"}, "role": "REVIEWER", "approved": false, "state": null}`
+		meChanges  = `{"user": {"uuid": "{me}"}, "role": "REVIEWER", "approved": false, "state": "changes_requested"}`
+		other      = `{"user": {"uuid": "{other}"}, "role": "REVIEWER", "approved": true, "state": "approved"}`
+	)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const listPath = "/2.0/repositories/ws/repo/pullrequests"
+		query := r.URL.Query()
+		switch {
+		case r.URL.Path == "/2.0/user":
+			_, _ = w.Write([]byte(`{"uuid": "{me}", "nickname": "me", "display_name": "Me"}`))
+		case r.URL.Path != listPath || query.Get("q") != `state = "OPEN" AND reviewers.uuid = "{me}"` ||
+			query.Get("fields") != "+values.participants" || query.Get("pagelen") != "50":
+			http.Error(w, "unexpected request", http.StatusTeapot)
+		case query.Get("page") == "2":
+			_, _ = w.Write([]byte(`{"values": [` +
+				withParticipants(listedPullRequestJSON(3, "2026-10-31T07:00:00+00:00"), meChanges) + `,` +
+				withParticipants(listedPullRequestJSON(4, "2026-10-31T06:00:00+00:00"), meNone) + `]}`))
+		default:
+			next := server.URL + listPath + "?" + query.Encode() + "&page=2"
+			_, _ = w.Write([]byte(`{"next": "` + next + `", "values": [` +
+				withParticipants(listedPullRequestJSON(1, "2026-10-31T09:00:00+00:00"), meApproved) + `,` +
+				withParticipants(listedPullRequestJSON(2, "2026-10-31T08:00:00+00:00"), meNone+`,`+other) + `]}`))
+		}
+	}))
+	defer server.Close()
+
+	prs, err := New(server.URL+"/2.0", "secret").PullRequests(context.Background(), "ws", "repo", "@me", true, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, pr := range prs {
+		ids = append(ids, pr.ID)
+	}
+	if got := strings.Join(ids, " "); got != "2 3" {
+		t.Fatalf("ids %s", got)
 	}
 }
 
@@ -256,7 +303,7 @@ func TestPullRequestsIn(t *testing.T) {
 	}))
 	defer server.Close()
 
-	prs, items, err := New(server.URL+"/2.0", "secret").PullRequestsIn(context.Background(), "ws", "team-*", "", 50)
+	prs, items, err := New(server.URL+"/2.0", "secret").PullRequestsIn(context.Background(), "ws", "team-*", "", false, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +329,7 @@ func TestPullRequestsInSingleRepository(t *testing.T) {
 	}))
 	defer server.Close()
 
-	prs, items, err := New(server.URL+"/2.0", "secret").PullRequestsIn(context.Background(), "ws", "api", "", 50)
+	prs, items, err := New(server.URL+"/2.0", "secret").PullRequestsIn(context.Background(), "ws", "api", "", false, 50)
 	if err != nil || len(items) != 0 || len(prs) != 1 || prs[0].ID != "7" {
 		t.Errorf("pull requests %+v, items %+v, error %v", prs, items, err)
 	}
@@ -295,7 +342,7 @@ func TestPullRequestsInListingFails(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, _, err := New(server.URL+"/2.0", "secret").PullRequestsIn(context.Background(), "nope", "*", "", 50)
+	_, _, err := New(server.URL+"/2.0", "secret").PullRequestsIn(context.Background(), "nope", "*", "", false, 50)
 	var domainErr *domain.Error
 	if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeNotFound {
 		t.Errorf("error %v", err)

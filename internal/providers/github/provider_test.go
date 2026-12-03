@@ -317,7 +317,8 @@ func TestPullRequests(t *testing.T) {
 					Variables map[string]any `json:"variables"`
 				}
 				if r.URL.Path != "/graphql" || json.NewDecoder(r.Body).Decode(&req) != nil ||
-					!strings.Contains(req.Query, "search(query: $query, type: ISSUE") || req.Variables["query"] != tt.wantQuery {
+					!strings.Contains(req.Query, "search(query: $query, type: ISSUE") || req.Variables["query"] != tt.wantQuery ||
+					req.Variables["withReviews"] != false || req.Variables["reviewer"] != nil {
 					http.Error(w, "unexpected request", http.StatusTeapot)
 					return
 				}
@@ -334,7 +335,7 @@ func TestPullRequests(t *testing.T) {
 			}))
 			defer server.Close()
 
-			prs, err := New(server.URL, "secret").PullRequests(context.Background(), "o", "r", tt.reviewer, 3)
+			prs, err := New(server.URL, "secret").PullRequests(context.Background(), "o", "r", tt.reviewer, false, 3)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -355,10 +356,59 @@ func TestPullRequests(t *testing.T) {
 }
 
 func TestPullRequestsRejectsReviewer(t *testing.T) {
-	_, err := New("http://127.0.0.1:1", "secret").PullRequests(context.Background(), "o", "r", "x repo:other/repo", 50)
+	_, err := New("http://127.0.0.1:1", "secret").PullRequests(context.Background(), "o", "r", "x repo:other/repo", false, 50)
 	var domainErr *domain.Error
 	if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeUsage || !strings.Contains(domainErr.Message, "@me or a login") {
 		t.Errorf("error %v", err)
+	}
+}
+
+func withReview(node, state string) string {
+	return strings.TrimSuffix(node, "}") + `, "reviews": {"nodes": [{"state": "` + state + `"}]}}`
+}
+
+func TestPullRequestsUnapproved(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"id": 7, "login": "me"}`))
+			return
+		}
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if r.URL.Path != "/graphql" || json.NewDecoder(r.Body).Decode(&req) != nil ||
+			!strings.Contains(req.Query, "reviews(author: $reviewer") ||
+			req.Variables["query"] != "repo:o/r is:pr is:open sort:updated-desc review-involves:@me" ||
+			req.Variables["reviewer"] != "me" || req.Variables["withReviews"] != true || req.Variables["first"] != float64(100) {
+			http.Error(w, "unexpected request", http.StatusTeapot)
+			return
+		}
+		switch req.Variables["cursor"] {
+		case nil:
+			_, _ = w.Write([]byte(`{"data": {"search": {"pageInfo": {"hasNextPage": true, "endCursor": "S1"}, "nodes": [` +
+				withReview(searchNode(1, "OPEN", false, "2026-10-31T09:00:00Z"), "APPROVED") + `,` +
+				withReview(searchNode(2, "OPEN", false, "2026-10-31T08:00:00Z"), "CHANGES_REQUESTED") + `]}}}`))
+		case "S1":
+			_, _ = w.Write([]byte(`{"data": {"search": {"pageInfo": {"hasNextPage": false, "endCursor": "S2"}, "nodes": [` +
+				withReview(searchNode(3, "OPEN", false, "2026-10-31T07:00:00Z"), "DISMISSED") + `,` +
+				searchNode(4, "OPEN", false, "2026-10-31T06:00:00Z") + `]}}}`))
+		default:
+			http.Error(w, "unexpected page", http.StatusTeapot)
+		}
+	}))
+	defer server.Close()
+
+	prs, err := New(server.URL, "secret").PullRequests(context.Background(), "o", "r", "@me", true, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, pr := range prs {
+		ids = append(ids, pr.ID)
+	}
+	if got := strings.Join(ids, " "); got != "2 3 4" {
+		t.Fatalf("ids %s", got)
 	}
 }
 
@@ -407,7 +457,7 @@ func TestPullRequestsIn(t *testing.T) {
 			}))
 			defer server.Close()
 
-			prs, items, err := New(server.URL, "secret").PullRequestsIn(context.Background(), "o", tt.pattern, "", 2)
+			prs, items, err := New(server.URL, "secret").PullRequestsIn(context.Background(), "o", tt.pattern, "", false, 2)
 			if err != nil || len(items) != 0 {
 				t.Fatalf("items %+v, error %v", items, err)
 			}
@@ -424,7 +474,7 @@ func TestPullRequestsIn(t *testing.T) {
 
 func TestPullRequestsInRejectsNames(t *testing.T) {
 	for _, tt := range []struct{ owner, pattern string }{{"o is:closed", "*"}, {"o", "r is:closed"}} {
-		_, _, err := New("http://127.0.0.1:1", "secret").PullRequestsIn(context.Background(), tt.owner, tt.pattern, "", 50)
+		_, _, err := New("http://127.0.0.1:1", "secret").PullRequestsIn(context.Background(), tt.owner, tt.pattern, "", false, 50)
 		var domainErr *domain.Error
 		if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeConfigInvalid {
 			t.Errorf("%s/%s: error %v", tt.owner, tt.pattern, err)

@@ -135,6 +135,20 @@ func mapReviewers(requested []apiSimpleUser, reviews []apiReview) []domain.Revie
 	return result
 }
 
+// latestReviewStatus maps the search result's latest review, as mapReviewers does; no review is none.
+func latestReviewStatus(pr apiSearchPullRequest) domain.ReviewStatus {
+	if len(pr.Reviews.Nodes) == 0 {
+		return domain.ReviewNone
+	}
+	switch pr.Reviews.Nodes[0].State {
+	case "APPROVED":
+		return domain.ReviewApproved
+	case "CHANGES_REQUESTED":
+		return domain.ReviewChangesRequested
+	}
+	return domain.ReviewNone
+}
+
 // mapThreads returns review threads, review summaries and conversation comments, ordered by their first comment.
 // Review summaries and conversation comments are one-comment general threads that can't be resolved.
 func mapThreads(reviews []apiReview, comments []apiIssueComment, threads []apiReviewThread) []domain.Thread {

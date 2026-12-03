@@ -175,7 +175,7 @@ Asks each platform who the token belongs to, for all profiles or only `--profile
 }
 ```
 
-### 5.3 `alpr pr list [--reviewer <user>] [--all-repos] [--limit <n>]`
+### 5.3 `alpr pr list [--reviewer <user> [--unapproved]] [--all-repos] [--limit <n>]`
 
 Open pull requests, most recently updated first.
 
@@ -183,6 +183,7 @@ Open pull requests, most recently updated first.
 - `--reviewer <user>`: only pull requests the user is reviewing. `<user>` is `@me`, a GitHub login or a Bitbucket account UUID.
   - GitHub: the user is requested, directly or through a team, or has submitted a review (including a comment-only review).
   - Bitbucket: the user is a requested reviewer. Bitbucket can't filter on participants, so pull requests the user approved or commented on without being requested aren't listed.
+- `--unapproved`: with `--reviewer`, leaves out pull requests where the user's status is `approved`, as `pr show` maps it (§4). Pull requests with `changes_requested` or `none` stay. Without `--reviewer` it's a usage error (exit 2).
 - `--limit <n>`: at most n results; default 50.
 - `--all-repos` can't be combined with `--repo`. A `match` pattern with a wildcard in the owner segment can't be listed and is reported in `errors`.
 - A failure in one repository, pattern or profile doesn't stop the others. It's listed in `errors` (text output prints each as `alpr: <scope>: <message>` on stderr), and the exit code is that of the first error.
@@ -346,7 +347,8 @@ Bitbucket paths are relative to `https://api.bitbucket.org/2.0`, with `{pr}` = `
 | clear my change request | `DELETE {pr}/request-changes` | `PUT {pr}/reviews/{review_id}/dismissals` (`message` required) |
 | commits since my request | `GET {pr}/activity`: `update` entries carry the source commit | my review's `commit_id` compared with the head SHA |
 
-- Bitbucket returns `reviewers` and `participants` only when a single pull request is fetched, so reviewer details cost one request per pull request.
+- Bitbucket returns `reviewers` only when a single pull request is fetched. The listing returns `participants` (with `role`, `approved` and `state`) when asked for with `fields=+values.participants`, so `--unapproved` filters locally without extra requests (verified 2026-12-03). BBQL can't filter on `participants.approved`, `participants.state` or `participants.user.uuid` (HTTP 400, verified 2026-12-03).
+- On GitHub, `--unapproved` adds `reviews(author: <login>, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1)` to the search nodes and filters locally; `@me` is resolved with `GET /user`.
 - Bitbucket's activity log includes change requests, but the docs show no example of that entry; its shape is confirmed in phase 4.
 - Bitbucket ignores the `state` parameter when `q` is given, so the state goes into `q`. `reviewers.uuid` can be filtered on; `participants.uuid` can't (HTTP 400 "does not support filtering"). Both verified 2026-11-11.
 - The pull request listing returns at most 50 per page on Bitbucket and 100 per GraphQL page on GitHub.

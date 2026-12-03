@@ -22,6 +22,7 @@ func newPRCommand(flags *globalFlags) *cobra.Command {
 
 func newPRListCommand(flags *globalFlags) *cobra.Command {
 	var reviewer string
+	var unapproved bool
 	var limit int
 	var allRepos bool
 	cmd := &cobra.Command{
@@ -35,9 +36,9 @@ func newPRListCommand(flags *globalFlags) *cobra.Command {
 			}
 			var list services.PullRequestList
 			if allRepos {
-				list, err = listAllRepos(cmd, cfg, flags, reviewer, limit)
+				list, err = listAllRepos(cmd, cfg, flags, reviewer, unapproved, limit)
 			} else {
-				list, err = listRepo(cmd, cfg, flags, reviewer, limit)
+				list, err = listRepo(cmd, cfg, flags, reviewer, unapproved, limit)
 			}
 			if err != nil {
 				return err
@@ -58,20 +59,21 @@ func newPRListCommand(flags *globalFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&reviewer, "reviewer", "", "only pull requests this user is asked to review or has reviewed: @me, a GitHub login or a Bitbucket account UUID")
+	cmd.Flags().BoolVar(&unapproved, "unapproved", false, "with --reviewer, leave out pull requests the reviewer has approved")
 	cmd.Flags().IntVar(&limit, "limit", 50, "the most pull requests to list")
 	cmd.Flags().BoolVar(&allRepos, "all-repos", false, "every repository the profiles' match patterns cover (all profiles unless --profile)")
 	return cmd
 }
 
-func listRepo(cmd *cobra.Command, cfg *config.Config, flags *globalFlags, reviewer string, limit int) (services.PullRequestList, error) {
+func listRepo(cmd *cobra.Command, cfg *config.Config, flags *globalFlags, reviewer string, unapproved bool, limit int) (services.PullRequestList, error) {
 	repo, err := currentRepo(flags)
 	if err != nil {
 		return services.PullRequestList{}, err
 	}
-	return services.ListPullRequests(cmd.Context(), cfg, flags.profile, repo, reviewer, limit)
+	return services.ListPullRequests(cmd.Context(), cfg, flags.profile, repo, reviewer, unapproved, limit)
 }
 
-func listAllRepos(cmd *cobra.Command, cfg *config.Config, flags *globalFlags, reviewer string, limit int) (services.PullRequestList, error) {
+func listAllRepos(cmd *cobra.Command, cfg *config.Config, flags *globalFlags, reviewer string, unapproved bool, limit int) (services.PullRequestList, error) {
 	if flags.repo != "" {
 		return services.PullRequestList{}, domain.Errorf(domain.CodeUsage, "--all-repos and --repo can't be combined")
 	}
@@ -79,7 +81,7 @@ func listAllRepos(cmd *cobra.Command, cfg *config.Config, flags *globalFlags, re
 	if err != nil {
 		return services.PullRequestList{}, err
 	}
-	return services.ListAllPullRequests(cmd.Context(), profiles, reviewer, limit)
+	return services.ListAllPullRequests(cmd.Context(), profiles, reviewer, unapproved, limit)
 }
 
 func newPRShowCommand(flags *globalFlags) *cobra.Command {

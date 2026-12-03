@@ -13,9 +13,10 @@ type PrProvider interface {
 	// PullRequest returns pull request id of owner/repo with its reviewers and comment threads.
 	PullRequest(ctx context.Context, owner, repo, id string) (domain.PullRequest, error)
 	// PullRequests returns at most limit open pull requests of owner/repo, most recently updated first. A non-empty
-	// reviewer ("@me" or a platform user ID) keeps those the user is asked to review or has reviewed.
-	PullRequests(ctx context.Context, owner, repo, reviewer string, limit int) ([]domain.PullRequestSummary, error)
+	// reviewer ("@me" or a platform user ID) keeps those the user is asked to review or has reviewed; unapproved also
+	// drops those the reviewer has approved.
+	PullRequests(ctx context.Context, owner, repo, reviewer string, unapproved bool, limit int) ([]domain.PullRequestSummary, error)
 	// PullRequestsIn returns open pull requests, at most limit per repository, across the owner's repositories whose
 	// names match repoPattern (see domain.MatchName). Failures in single repositories come back as error items.
-	PullRequestsIn(ctx context.Context, owner, repoPattern, reviewer string, limit int) ([]domain.PullRequestSummary, []domain.ErrorItem, error)
+	PullRequestsIn(ctx context.Context, owner, repoPattern, reviewer string, unapproved bool, limit int) ([]domain.PullRequestSummary, []domain.ErrorItem, error)
 }

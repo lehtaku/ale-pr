@@ -33,17 +33,17 @@ type PullRequestList struct {
 }
 
 // ListPullRequests returns at most limit open pull requests of repo (host/owner/repo), most recently updated first,
-// optionally only those a reviewer is involved in.
-func ListPullRequests(ctx context.Context, cfg *config.Config, profileName, repo, reviewer string, limit int) (PullRequestList, error) {
-	if limit < 1 {
-		return PullRequestList{}, domain.Errorf(domain.CodeUsage, "--limit must be at least 1")
+// optionally only those a reviewer is involved in and, with unapproved, hasn't approved.
+func ListPullRequests(ctx context.Context, cfg *config.Config, profileName, repo, reviewer string, unapproved bool, limit int) (PullRequestList, error) {
+	if err := checkListOptions(reviewer, unapproved, limit); err != nil {
+		return PullRequestList{}, err
 	}
 	provider, err := providerFor(cfg, profileName, repo)
 	if err != nil {
 		return PullRequestList{}, err
 	}
 	segments := strings.Split(repo, "/")
-	prs, err := provider.PullRequests(ctx, segments[1], segments[2], reviewer, limit)
+	prs, err := provider.PullRequests(ctx, segments[1], segments[2], reviewer, unapproved, limit)
 	if err != nil {
 		return PullRequestList{}, err
 	}
@@ -51,11 +51,11 @@ func ListPullRequests(ctx context.Context, cfg *config.Config, profileName, repo
 }
 
 // ListAllPullRequests returns at most limit open pull requests, most recently updated first, across every repository
-// the profiles' match patterns cover, optionally only those a reviewer is involved in. A failing profile, pattern or
-// repository is listed in Errors and doesn't stop the others.
-func ListAllPullRequests(ctx context.Context, profiles []*config.Profile, reviewer string, limit int) (PullRequestList, error) {
-	if limit < 1 {
-		return PullRequestList{}, domain.Errorf(domain.CodeUsage, "--limit must be at least 1")
+// the profiles' match patterns cover, optionally only those a reviewer is involved in and, with unapproved, hasn't
+// approved. A failing profile, pattern or repository is listed in Errors and doesn't stop the others.
+func ListAllPullRequests(ctx context.Context, profiles []*config.Profile, reviewer string, unapproved bool, limit int) (PullRequestList, error) {
+	if err := checkListOptions(reviewer, unapproved, limit); err != nil {
+		return PullRequestList{}, err
 	}
 	list := PullRequestList{PullRequests: []domain.PullRequestSummary{}, Errors: []domain.ErrorItem{}}
 	seen := map[string]bool{}
@@ -77,7 +77,7 @@ func ListAllPullRequests(ctx context.Context, profiles []*config.Profile, review
 					domain.Errorf(domain.CodeUsage, "--all-repos can't list repositories of an owner pattern: %s", pattern)))
 				continue
 			}
-			prs, items, err := provider.PullRequestsIn(ctx, segments[1], segments[2], reviewer, limit)
+			prs, items, err := provider.PullRequestsIn(ctx, segments[1], segments[2], reviewer, unapproved, limit)
 			if err != nil {
 				list.Errors = append(list.Errors, domain.NewErrorItem(pattern, err))
 				continue
@@ -96,6 +96,16 @@ func ListAllPullRequests(ctx context.Context, profiles []*config.Profile, review
 	})
 	list.PullRequests = list.PullRequests[:min(len(list.PullRequests), limit)]
 	return list, nil
+}
+
+func checkListOptions(reviewer string, unapproved bool, limit int) error {
+	if limit < 1 {
+		return domain.Errorf(domain.CodeUsage, "--limit must be at least 1")
+	}
+	if unapproved && reviewer == "" {
+		return domain.Errorf(domain.CodeUsage, "--unapproved needs --reviewer")
+	}
+	return nil
 }
 
 func providerFor(cfg *config.Config, profileName, repo string) (providers.PrProvider, error) {
