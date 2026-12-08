@@ -14,6 +14,9 @@ import (
 // scpRemote matches the scp-like SSH form: [user@]host:owner/repo.
 var scpRemote = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.+)$`)
 
+// sshHosts maps hosts that serve only SSH to the host of their web URLs.
+var sshHosts = map[string]string{"ssh.bitbucket.org": "bitbucket.org"}
+
 // OriginRepo returns host/owner/repo for the origin remote of the git repository in dir.
 func OriginRepo(dir string) (string, error) {
 	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
@@ -28,7 +31,8 @@ func OriginRepo(dir string) (string, error) {
 	return ParseRemoteURL(strings.TrimSpace(string(out)))
 }
 
-// ParseRemoteURL turns an HTTPS, ssh:// or scp-like git remote URL into host/owner/repo.
+// ParseRemoteURL turns an HTTPS, ssh:// or scp-like git remote URL into host/owner/repo, with an SSH-only host
+// replaced by its web host.
 // Errors don't repeat the URL, because HTTPS remotes can embed credentials.
 func ParseRemoteURL(raw string) (string, error) {
 	var host, repoPath string
@@ -41,6 +45,9 @@ func ParseRemoteURL(raw string) (string, error) {
 		host, repoPath = m[1], m[2]
 	}
 
+	if webHost, ok := sshHosts[host]; ok {
+		host = webHost
+	}
 	repoPath = strings.TrimSuffix(strings.Trim(repoPath, "/"), ".git")
 	if repo, err := ParseRepo(host + "/" + repoPath); host != "" && err == nil {
 		return repo, nil

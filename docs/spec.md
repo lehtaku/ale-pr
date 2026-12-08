@@ -49,7 +49,7 @@ Out of scope: tickets and ticket trackers, a local database or sync, automated r
 
 1. **Repository:** `--repo` if given; otherwise the `origin` remote of the git repository in the current directory. These remote forms are understood: `https://[user@]host/owner/repo[.git]`, `ssh://git@host[:port]/owner/repo[.git]` and `git@host:owner/repo[.git]`.
 2. **Profile:** `--profile` if given; otherwise the one profile whose `match` patterns cover `host/owner/repo`. No match, or more than one, is an error that lists the candidates (exit 2).
-3. Patterns match the host as written in the remote. A remote that uses an SSH host alias (`git@bitbucket-work:<workspace>/<repo>.git`) needs a pattern with that alias.
+3. Patterns match the host as written in the remote, except that `ssh.bitbucket.org`, Bitbucket's SSH host, is read as `bitbucket.org`. A remote that uses an SSH host alias (`git@bitbucket-work:<workspace>/<repo>.git`) needs a pattern with that alias.
 4. `repo` values in output always use the platform's own host (`bitbucket.org`, `github.com`, or the GitHub Enterprise host).
 5. `auth test` and `pr list --all-repos` cover all profiles unless `--profile` is given.
 6. `@me` means the user the token belongs to, wherever a user is expected.

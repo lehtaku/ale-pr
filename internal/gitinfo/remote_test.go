@@ -29,6 +29,8 @@ func TestParseRemoteURL(t *testing.T) {
 		"ssh://git@github.com/owner/repo.git":               "github.com/owner/repo",
 		"ssh://git@bitbucket.org:22/workspace/repo.git":     "bitbucket.org/workspace/repo",
 		"git@github.com:owner/repo.git":                     "github.com/owner/repo",
+		"git@ssh.bitbucket.org:workspace/repo.git":          "bitbucket.org/workspace/repo",
+		"ssh://git@ssh.bitbucket.org/workspace/repo.git":    "bitbucket.org/workspace/repo",
 		"git@bitbucket-work:workspace/repo.git":             "bitbucket-work/workspace/repo",
 		"github.com:owner/repo":                             "github.com/owner/repo",
 	}

@@ -89,7 +89,7 @@ token    = "env:GITHUB_TOKEN"
 
 - Profile names may contain letters, digits, `-` and `_`. Unknown keys are errors, so typos don't pass silently.
 - ale-pr picks the profile whose `match` patterns cover the repository (`--repo`, or the `origin` remote of the current directory), or the one named with `--profile`. No match, or more than one, is an error.
-- Patterns match the host as written in the remote. If you use an SSH host alias (`git@bitbucket-work:<workspace>/<repo>.git`), add a pattern with that alias, e.g. `bitbucket-work/<workspace>/*`, or pass `--repo`.
+- Patterns match the host as written in the remote, except that `ssh.bitbucket.org` counts as `bitbucket.org`. If you use an SSH host alias (`git@bitbucket-work:<workspace>/<repo>.git`), add a pattern with that alias, e.g. `bitbucket-work/<workspace>/*`, or pass `--repo`.
 - Tokens are never stored in the file: `keychain:<service>/<account>` reads the macOS Keychain, and `env:<NAME>` reads an environment variable.
 - Bitbucket has no workspace-wide "pull requests I'm reviewing" query, so `pr list --all-repos` checks each repository a pattern covers. Prefer narrow patterns, such as `bitbucket.org/<workspace>/<repo>` or `bitbucket.org/<workspace>/team-*`.
 
