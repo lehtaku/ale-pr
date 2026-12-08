@@ -188,3 +188,35 @@ func TestDoAbsoluteURLs(t *testing.T) {
 		t.Errorf("other host: code %s, request sent: %v", code, otherHit)
 	}
 }
+
+func TestText(t *testing.T) {
+	var accept, auth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/pr/diff":
+			http.Redirect(w, r, "/api/repo/diff/abc", http.StatusFound)
+			return
+		case "/api/repo/diff/abc":
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		accept, auth = r.Header.Get("Accept"), r.Header.Get("Authorization")
+		_, _ = w.Write([]byte("diff --git a/x b/x\n"))
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL + "/api", Authorization: BearerAuth("secret")}
+	text, err := client.Text(context.Background(), "pr/diff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "diff --git a/x b/x\n" || accept != "text/plain" || auth != "Bearer secret" {
+		t.Errorf("text %q, Accept %q, Authorization %q", text, accept, auth)
+	}
+
+	_, err = client.Text(context.Background(), "missing")
+	if got := domainError(t, err); got.Code != domain.CodeNotFound {
+		t.Errorf("code %s", got.Code)
+	}
+}

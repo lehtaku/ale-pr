@@ -106,6 +106,20 @@ type Request struct {
 	Body   any    `json:"body"`
 }
 
+// DryRun lists the requests a write command would send.
+type DryRun struct {
+	DryRun   bool      `json:"dry_run"`
+	Requests []Request `json:"requests"`
+}
+
+// NewComment is a comment to post: inline when Location is set, a reply to comment ReplyTo when that is set,
+// otherwise general. Body is Markdown.
+type NewComment struct {
+	Body     string
+	Location *Location
+	ReplyTo  string
+}
+
 // ApproveOutcome is what pr approve did.
 type ApproveOutcome string
 

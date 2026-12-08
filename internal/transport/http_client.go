@@ -38,6 +38,38 @@ func BearerAuth(token string) string {
 // Do sends a request and returns the response headers. A non-nil body is sent as JSON, and a JSON response is
 // decoded into a non-nil out. path is relative to BaseURL, or an absolute URL on the same host (a next-page link).
 func (c *Client) Do(ctx context.Context, method, path string, body, out any) (http.Header, error) {
+	resp, err := c.send(ctx, method, path, "", body)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if out != nil && resp.StatusCode != http.StatusNoContent {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return nil, domain.Errorf(domain.CodeAPIError, "%s %s: unexpected response: %v", method, resp.Request.URL, err)
+		}
+	}
+	return resp.Header, nil
+}
+
+// Text sends a GET request for a plain-text resource, such as a diff, and returns its body. Redirects are followed.
+func (c *Client) Text(ctx context.Context, path string) (string, error) {
+	resp, err := c.send(ctx, http.MethodGet, path, "text/plain", nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", domain.Errorf(domain.CodeNetworkError, "GET %s: %v", resp.Request.URL, err)
+	}
+	return string(data), nil
+}
+
+// send sends a request and returns a successful response, which the caller closes. A non-empty accept replaces the
+// Accept header.
+func (c *Client) send(ctx context.Context, method, path, accept string, body any) (*http.Response, error) {
 	target, err := c.resolve(path)
 	if err != nil {
 		return nil, err
@@ -63,6 +95,9 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (ht
 	for key, value := range c.Headers {
 		req.Header.Set(key, value)
 	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 	if c.Authorization != "" {
 		req.Header.Set("Authorization", c.Authorization)
 	}
@@ -75,17 +110,11 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (ht
 		}
 		return nil, domain.Errorf(domain.CodeNetworkError, "%s %s: %v", method, target, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
 	if resp.StatusCode >= 300 {
+		defer func() { _ = resp.Body.Close() }()
 		return nil, statusError(method, target, resp)
 	}
-	if out != nil && resp.StatusCode != http.StatusNoContent {
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return nil, domain.Errorf(domain.CodeAPIError, "%s %s: unexpected response: %v", method, target, err)
-		}
-	}
-	return resp.Header, nil
+	return resp, nil
 }
 
 // NewRequest describes a request to path, relative to BaseURL, for Send or a dry run.

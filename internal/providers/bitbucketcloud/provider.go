@@ -148,6 +148,40 @@ func (p *Provider) Send(ctx context.Context, requests []domain.Request) error {
 	return p.client.http.Send(ctx, requests)
 }
 
+// CommentRequest plans posting comment on pull request id of workspace/slug.
+func (p *Provider) CommentRequest(ctx context.Context, workspace, slug, id string, comment domain.NewComment) (domain.Request, error) {
+	if _, err := p.client.pullRequest(ctx, workspace, slug, id); err != nil {
+		return domain.Request{}, err
+	}
+	if comment.Location != nil {
+		diff, err := p.client.diff(ctx, workspace, slug, id)
+		if err != nil {
+			return domain.Request{}, err
+		}
+		if err := domain.CheckDiffLines(domain.ParseGitDiff(diff), *comment.Location); err != nil {
+			return domain.Request{}, err
+		}
+	}
+	if comment.ReplyTo != "" {
+		if _, err := p.client.comment(ctx, workspace, slug, id, comment.ReplyTo); err != nil {
+			if domain.HasCode(err, domain.CodeNotFound) {
+				return domain.Request{}, domain.Errorf(domain.CodeNotFound, "comment %s not found in pull request %s", comment.ReplyTo, id)
+			}
+			return domain.Request{}, err
+		}
+	}
+	return p.client.commentRequest(workspace, slug, id, comment), nil
+}
+
+// PostComment sends a request from CommentRequest and returns the created comment.
+func (p *Provider) PostComment(ctx context.Context, request domain.Request) (domain.Comment, error) {
+	var created apiComment
+	if _, err := p.client.http.Do(ctx, request.Method, request.URL, request.Body, &created); err != nil {
+		return domain.Comment{}, err
+	}
+	return mapComment(created), nil
+}
+
 // reviewerUUID resolves "@me" to the token's account UUID and checks that anything else is an account UUID; no
 // reviewer gives "".
 func (p *Provider) reviewerUUID(ctx context.Context, user string) (string, error) {

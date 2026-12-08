@@ -50,6 +50,75 @@ func ApprovePullRequest(ctx context.Context, cfg *config.Config, profileName, re
 	return result, nil
 }
 
+// CommentOnPullRequest posts comment on pull request id of repo (host/owner/repo) and returns the created comment;
+// with dryRun it only returns the request it would send.
+func CommentOnPullRequest(ctx context.Context, cfg *config.Config, profileName, repo, id string, comment domain.NewComment, dryRun bool) (domain.Comment, []domain.Request, error) {
+	number, err := pullRequestNumber(id)
+	if err != nil {
+		return domain.Comment{}, nil, err
+	}
+	comment, err = checkComment(comment)
+	if err != nil {
+		return domain.Comment{}, nil, err
+	}
+	provider, err := providerFor(cfg, profileName, repo)
+	if err != nil {
+		return domain.Comment{}, nil, err
+	}
+	segments := strings.Split(repo, "/")
+	request, err := provider.CommentRequest(ctx, segments[1], segments[2], number, comment)
+	if err != nil {
+		return domain.Comment{}, nil, err
+	}
+	if dryRun {
+		return domain.Comment{}, []domain.Request{request}, nil
+	}
+	created, err := provider.PostComment(ctx, request)
+	return created, nil, err
+}
+
+// checkComment checks the body and target of comment and returns it with its reply ID normalized and a one-line
+// range reduced to its line.
+func checkComment(comment domain.NewComment) (domain.NewComment, error) {
+	if strings.TrimSpace(comment.Body) == "" {
+		return comment, domain.Errorf(domain.CodeUsage, "the comment body is empty")
+	}
+	if comment.ReplyTo != "" {
+		if comment.Location != nil {
+			return comment, domain.Errorf(domain.CodeUsage, "--reply-to can't be combined with --file")
+		}
+		id, err := strconv.ParseInt(comment.ReplyTo, 10, 64)
+		if err != nil || id < 1 {
+			return comment, domain.Errorf(domain.CodeUsage, "%q is not a comment ID", comment.ReplyTo)
+		}
+		comment.ReplyTo = strconv.FormatInt(id, 10)
+	}
+	loc := comment.Location
+	if loc == nil {
+		return comment, nil
+	}
+	if loc.Path == "" {
+		return comment, domain.Errorf(domain.CodeUsage, "--file is empty")
+	}
+	if loc.Side != domain.SideNew && loc.Side != domain.SideOld {
+		return comment, domain.Errorf(domain.CodeUsage, "--side must be new or old, not %q", loc.Side)
+	}
+	if loc.Line == nil || *loc.Line < 1 {
+		return comment, domain.Errorf(domain.CodeUsage, "--line must be at least 1")
+	}
+	if loc.StartLine != nil {
+		if *loc.StartLine < 1 || *loc.StartLine > *loc.Line {
+			return comment, domain.Errorf(domain.CodeUsage, "--start-line must be between 1 and --line")
+		}
+		if *loc.StartLine == *loc.Line {
+			single := *loc
+			single.StartLine = nil
+			comment.Location = &single
+		}
+	}
+	return comment, nil
+}
+
 // pullRequestNumber checks that id is a positive number and returns it without leading zeros or signs.
 func pullRequestNumber(id string) (string, error) {
 	number, err := strconv.Atoi(id)

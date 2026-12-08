@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +11,10 @@ import (
 	"testing"
 )
 
-// prConfig serves the user {me}, approving as {me}, Bitbucket pull request 42 of ws/repo with one inline thread, a listing of two open pull requests
-// of which the first is a draft, and workspace ws with repositories repo and broken, whose listing fails. It writes
-// a config with a Bitbucket profile for ws/*.
+// prConfig serves the user {me}, approving as {me}, Bitbucket pull request 42 of ws/repo with one inline thread and
+// a diff of src/a.go (new lines 10–13), comment 9 for any posted comment, a listing of two open pull requests of which
+// the first is a draft, and workspace ws with repositories repo and broken, whose listing fails. It writes a config
+// with a Bitbucket profile for ws/*.
 func prConfig(t *testing.T) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +48,15 @@ func prConfig(t *testing.T) {
 ]}`))
 		case r.URL.Path == "/2.0/repositories/ws/repo/pullrequests":
 			_, _ = w.Write([]byte(`{"values": []}`))
+		case r.Method == http.MethodPost && r.URL.Path == prPath+"/comments":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 9, "content": {"raw": "Nice."}, "user": {"uuid": "{me}", "display_name": "Me"},
+  "links": {"html": {"href": "https://bitbucket.org/ws/repo/pull-requests/42/_/diff#comment-9"}},
+  "created_on": "2026-12-07T10:00:00+00:00", "updated_on": "2026-12-07T10:00:00+00:00"}`))
+		case r.URL.Path == prPath+"/diff":
+			_, _ = w.Write([]byte("diff --git a/src/a.go b/src/a.go\n--- a/src/a.go\n+++ b/src/a.go\n@@ -10,3 +10,4 @@\n"))
+		case r.URL.Path == prPath+"/comments/1":
+			_, _ = w.Write([]byte(`{"id": 1}`))
 		case r.URL.Path == prPath+"/comments":
 			_, _ = w.Write([]byte(`{"values": [
   {"id": 1, "inline": {"path": "src/a.go", "to": 12, "start_to": 10}, "content": {"raw": "Rename this.\nIt's unclear."},
@@ -292,5 +303,101 @@ func TestPRApproveJSON(t *testing.T) {
 	}
 	if got["repo"] != "bitbucket.org/ws/repo" || got["id"] != "42" || got["result"] != "approved" || got["requests"] == nil {
 		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestPRComment(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "comment", "42", "--repo", "bitbucket.org/ws/repo", "--body", "Nice.")
+	if code != 0 || stderr != "" || stdout != "Posted comment 9: https://bitbucket.org/ws/repo/pull-requests/42/_/diff#comment-9\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRCommentJSON(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "comment", "42", "--repo", "bitbucket.org/ws/repo", "--body", "Nice.", "--json")
+	var got map[string]any
+	if code != 0 || stderr != "" || json.Unmarshal([]byte(stdout), &got) != nil || got["id"] != "9" || got["body"] != "Nice." {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRCommentDryRun(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runWithInput("From stdin.\n", "pr", "comment", "42", "--repo", "bitbucket.org/ws/repo",
+		"--body-file", "-", "--file", "src/a.go", "--start-line", "11", "--line", "13", "--dry-run", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var got struct {
+		DryRun   bool `json:"dry_run"`
+		Requests []struct {
+			Method, URL string
+			Body        json.RawMessage
+		} `json:"requests"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout isn't JSON: %v\n%s", err, stdout)
+	}
+	if !got.DryRun || len(got.Requests) != 1 {
+		t.Fatalf("stdout:\n%s", stdout)
+	}
+	var body bytes.Buffer
+	_ = json.Compact(&body, got.Requests[0].Body)
+	if got.Requests[0].Method != "POST" || !strings.HasSuffix(got.Requests[0].URL, "/pullrequests/42/comments") ||
+		body.String() != `{"content":{"raw":"From stdin.\n"},"inline":{"path":"src/a.go","start_to":11,"to":13}}` {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestPRCommentDryRunText(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "comment", "42", "--repo", "bitbucket.org/ws/repo", "--body", "Yes.", "--reply-to", "1", "--dry-run")
+	if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "Would comment by sending:\n  POST http://") ||
+		!strings.HasSuffix(stdout, `/pullrequests/42/comments {"content":{"raw":"Yes."},"parent":{"id":1}}`+"\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRCommentLineNotInDiff(t *testing.T) {
+	prConfig(t)
+	code, _, stderr := runArgs("pr", "comment", "42", "--repo", "bitbucket.org/ws/repo", "--body", "x", "--file", "src/a.go", "--line", "14", "--json")
+	got := decodeError(t, stderr)
+	if code != 5 || got.Error.Code != "line_not_in_diff" || got.Error.Message != "src/a.go:14 (new side) is not part of the diff" {
+		t.Errorf("exit %d, stderr %s", code, stderr)
+	}
+	if ranges, _ := json.Marshal(got.Error.Details["commentable_ranges"]); string(ranges) != "[[10,13]]" {
+		t.Errorf("details %v", got.Error.Details)
+	}
+}
+
+func TestPRCommentUsageErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		message string
+	}{
+		{"no body", nil, "give exactly one of --body and --body-file"},
+		{"two bodies", []string{"--body", "x", "--body-file", "-"}, "give exactly one of --body and --body-file"},
+		{"blank body", []string{"--body", " \n"}, "the comment body is empty"},
+		{"line without file", []string{"--body", "x", "--line", "3"}, "--line needs --file"},
+		{"side without file", []string{"--body", "x", "--side", "old"}, "--side needs --file"},
+		{"file without line", []string{"--body", "x", "--file", "a.go"}, "--file needs --line"},
+		{"unknown side", []string{"--body", "x", "--file", "a.go", "--line", "3", "--side", "left"}, `--side must be new or old, not "left"`},
+		{"start after line", []string{"--body", "x", "--file", "a.go", "--line", "3", "--start-line", "4"}, "--start-line must be between 1 and --line"},
+		{"reply with file", []string{"--body", "x", "--file", "a.go", "--line", "3", "--reply-to", "1"}, "--reply-to can't be combined with --file"},
+		{"bad reply ID", []string{"--body", "x", "--reply-to", "abc"}, `"abc" is not a comment ID`},
+		{"empty reply ID", []string{"--body", "x", "--reply-to", ""}, "--reply-to is empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prConfig(t)
+			args := append([]string{"pr", "comment", "42", "--repo", "bitbucket.org/ws/repo"}, tt.args...)
+			code, stdout, stderr := runArgs(args...)
+			if code != 2 || stdout != "" || stderr != "ale-pr: "+tt.message+"\n" {
+				t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+			}
+		})
 	}
 }

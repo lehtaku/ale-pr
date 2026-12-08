@@ -4,7 +4,7 @@ A command-line tool for routine code-review work on pull requests across Git hos
 
 Supported platforms: Bitbucket Cloud and GitHub.
 
-**Status:** early development. Working so far: `auth set`, `auth test`, `pr show`, `pr list` and `pr approve`. The planned interface is in [docs/spec.md](docs/spec.md); see [Not implemented yet](#not-implemented-yet).
+**Status:** early development. Working so far: `auth set`, `auth test`, `pr show`, `pr list`, `pr approve` and `pr comment`. The planned interface is in [docs/spec.md](docs/spec.md); see [Not implemented yet](#not-implemented-yet).
 
 ## Install
 
@@ -45,9 +45,9 @@ Create an API token with scopes at [Atlassian account → Security → API token
 | Scope | Used by |
 |---|---|
 | `read:user:bitbucket` | `auth test`, and `@me` in later commands |
-| `read:pullrequest:bitbucket` | `pr show`, `pr list`; later `pr comment` and the diff-line check |
+| `read:pullrequest:bitbucket` | `pr show`, `pr list`, `pr comment` (Bitbucket lists posting comments under the read scope) |
 | `write:pullrequest:bitbucket` | `pr approve`; later `pr unblock` (removing your change request) |
-| `read:repository:bitbucket` | `pr list --all-repos` (listing a workspace's repositories) |
+| `read:repository:bitbucket` | `pr list --all-repos` (listing a workspace's repositories); the diff-line check of `pr comment` (Bitbucket redirects a pull request's diff to the repository diff) |
 
 The scopes per endpoint come from Bitbucket's OpenAPI description. The commands that work today need all four.
 
@@ -58,7 +58,7 @@ Create a [fine-grained personal access token](https://github.com/settings/person
 | Permission | Used by |
 |---|---|
 | Metadata: read (added automatically) | every command |
-| Pull requests: read and write | `pr show`, `pr list`, `pr approve`; later `pr comment` and `pr unblock` (write is needed for approving, commenting and dismissing your review) |
+| Pull requests: read and write | `pr show`, `pr list`, `pr approve`, `pr comment`; later `pr unblock` (write is needed for approving, commenting and dismissing your review) |
 
 `auth test` works with any valid token. No Issues permission is needed: `pr show` reads conversation comments with the Pull requests permission.
 
@@ -225,11 +225,41 @@ Approved bitbucket.org/<ws>/<repo>#42.
 - On Bitbucket, a change request of yours is removed first, then the pull request is approved. On GitHub, the approving review is tied to the head commit ale-pr read, so a commit pushed in the meantime isn't approved unseen.
 - Merged and closed pull requests are refused (exit 2). GitHub doesn't let you approve your own pull request; that error comes from GitHub.
 
+### `ale-pr pr comment <id>`
+
+Posts a comment on a pull request: a general comment, a comment on lines of the diff, or a reply.
+
+```sh
+ale-pr pr comment 42 --body "Looks good overall."
+ale-pr pr comment 42 --file src/app.go --line 120 --body "Off by one?"
+ale-pr pr comment 42 --file src/app.go --start-line 118 --line 120 --body-file review.md
+ale-pr pr comment 42 --file src/old.go --line 7 --side old --body "Why removed?"
+ale-pr pr comment 42 --reply-to 1234567 --body-file - --dry-run < reply.md
+```
+
+```
+Posted comment 1234568: https://github.com/<owner>/<repo>/pull/42#discussion_r1234568
+```
+
+| Flag | Meaning |
+|---|---|
+| `--body <text>` | the comment text, in Markdown |
+| `--body-file <path>` | read the text from a file; `-` reads stdin. Give exactly one of `--body` and `--body-file` |
+| `--file <path>` | comment on lines of this file in the diff; needs `--line` |
+| `--line <n>` | the line to comment on, or the last line of a range |
+| `--start-line <n>` | the first line of a multi-line range ending at `--line` |
+| `--side new\|old` | the version `--line` refers to: `new` (default) is the pull request's source, `old` its target |
+| `--reply-to <comment-id>` | reply in the thread of this comment (IDs as `pr show --json` gives them); can't be combined with `--file` |
+| `--dry-run` | do the reads and checks, print the HTTP request that would be sent, and send nothing |
+
+- Before posting a comment on lines, ale-pr checks them against the pull request's diff: the file must be in the diff, and the whole range must lie inside one hunk on the chosen side (added, removed or context lines). Otherwise nothing is posted and the command exits 5; with `--json`, the error's `details.commentable_ranges` lists the ranges that can be commented on.
+- On GitHub, a comment on lines is tied to the head commit ale-pr read, and only inline comments can be replied to; a reply to a conversation comment is refused (exit 4).
+- `--json` prints the created comment, or with `--dry-run` the request that would be sent (`{"dry_run": true, "requests": [...]}`).
+
 ### Not implemented yet
 
 These are specified in [docs/spec.md](docs/spec.md) §5 and will be documented here as they land:
 
-- [ ] `pr comment <id>`: inline or general comment, with `--dry-run`
 - [ ] `pr unblock <id>`: clear your "changes requested" status once your comments are handled
 
 ## Output and exit codes

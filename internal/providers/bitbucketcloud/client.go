@@ -138,6 +138,40 @@ func (c *client) approveRequests(workspace, slug, id string, removeChangeRequest
 	return append(requests, c.http.NewRequest(http.MethodPost, pullRequestPath(workspace, slug, id)+"/approve", nil))
 }
 
+// diff returns the pull request's diff in git format. Bitbucket redirects to the repository diff of the pull
+// request's commits.
+func (c *client) diff(ctx context.Context, workspace, slug, id string) (string, error) {
+	return c.http.Text(ctx, pullRequestPath(workspace, slug, id)+"/diff")
+}
+
+func (c *client) comment(ctx context.Context, workspace, slug, id, commentID string) (apiComment, error) {
+	var comment apiComment
+	_, err := c.http.Do(ctx, http.MethodGet, pullRequestPath(workspace, slug, id)+"/comments/"+url.PathEscape(commentID), nil, &comment)
+	return comment, err
+}
+
+// commentRequest returns the request that posts comment: inline.to and start_to anchor it on the new side,
+// inline.from and start_from on the old side, and parent makes it a reply.
+func (c *client) commentRequest(workspace, slug, id string, comment domain.NewComment) domain.Request {
+	body := map[string]any{"content": map[string]string{"raw": comment.Body}}
+	if loc := comment.Location; loc != nil {
+		lineKey, startKey := "to", "start_to"
+		if loc.Side == domain.SideOld {
+			lineKey, startKey = "from", "start_from"
+		}
+		inline := map[string]any{"path": loc.Path, lineKey: *loc.Line}
+		if loc.StartLine != nil {
+			inline[startKey] = *loc.StartLine
+		}
+		body["inline"] = inline
+	}
+	if comment.ReplyTo != "" {
+		parentID, _ := strconv.ParseInt(comment.ReplyTo, 10, 64)
+		body["parent"] = map[string]int64{"id": parentID}
+	}
+	return c.http.NewRequest(http.MethodPost, pullRequestPath(workspace, slug, id)+"/comments", body)
+}
+
 // repositorySlugs returns the slug of every repository in the workspace that the token can read.
 func (c *client) repositorySlugs(ctx context.Context, workspace string) ([]string, error) {
 	var slugs []string

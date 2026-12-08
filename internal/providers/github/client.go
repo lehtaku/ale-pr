@@ -78,6 +78,24 @@ type apiIssueComment struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 }
 
+// apiPullRequestComment is a review comment from the REST API. A created conversation comment has the same fields
+// except pull_request_url.
+type apiPullRequestComment struct {
+	ID             int64          `json:"id"`
+	User           *apiSimpleUser `json:"user"`
+	Body           string         `json:"body"`
+	HTMLURL        string         `json:"html_url"`
+	PullRequestURL string         `json:"pull_request_url"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+}
+
+// apiPullRequestFile is a changed file; Patch is missing for binary and very large diffs.
+type apiPullRequestFile struct {
+	Filename string `json:"filename"`
+	Patch    string `json:"patch"`
+}
+
 type apiPageInfo struct {
 	HasNextPage bool   `json:"hasNextPage"`
 	EndCursor   string `json:"endCursor"`
@@ -245,6 +263,50 @@ func (c *client) reviews(ctx context.Context, owner, repo string, number int) ([
 func (c *client) approveRequest(owner, repo string, number int, headSHA string) domain.Request {
 	return c.http.NewRequest(http.MethodPost, fmt.Sprintf("%s/pulls/%d/reviews", repoPath(owner, repo), number),
 		map[string]string{"event": "APPROVE", "commit_id": headSHA})
+}
+
+// files returns the pull request's changed files; GitHub lists at most 3000.
+func (c *client) files(ctx context.Context, owner, repo string, number int) ([]apiPullRequestFile, error) {
+	var files []apiPullRequestFile
+	err := transport.Pages(fmt.Sprintf("%s/pulls/%d/files?per_page=100", repoPath(owner, repo), number), func(path string) (string, error) {
+		var page []apiPullRequestFile
+		header, err := c.http.Do(ctx, http.MethodGet, path, nil, &page)
+		if err != nil {
+			return "", err
+		}
+		files = append(files, page...)
+		return transport.LinkNext(header), nil
+	})
+	return files, err
+}
+
+func (c *client) reviewComment(ctx context.Context, owner, repo, commentID string) (apiPullRequestComment, error) {
+	var comment apiPullRequestComment
+	_, err := c.http.Do(ctx, http.MethodGet, repoPath(owner, repo)+"/pulls/comments/"+url.PathEscape(commentID), nil, &comment)
+	return comment, err
+}
+
+// commentRequest returns the request that posts comment: an inline comment is a review comment at commit headSHA
+// (side RIGHT is new, LEFT old), a reply goes to the review comment's thread, and a general comment goes to the
+// conversation.
+func (c *client) commentRequest(owner, repo string, number int, headSHA string, comment domain.NewComment) domain.Request {
+	pulls := fmt.Sprintf("%s/pulls/%d/comments", repoPath(owner, repo), number)
+	loc := comment.Location
+	switch {
+	case loc != nil:
+		side := "RIGHT"
+		if loc.Side == domain.SideOld {
+			side = "LEFT"
+		}
+		body := map[string]any{"body": comment.Body, "commit_id": headSHA, "path": loc.Path, "line": *loc.Line, "side": side}
+		if loc.StartLine != nil {
+			body["start_line"], body["start_side"] = *loc.StartLine, side
+		}
+		return c.http.NewRequest(http.MethodPost, pulls, body)
+	case comment.ReplyTo != "":
+		return c.http.NewRequest(http.MethodPost, pulls+"/"+url.PathEscape(comment.ReplyTo)+"/replies", map[string]string{"body": comment.Body})
+	}
+	return c.http.NewRequest(http.MethodPost, fmt.Sprintf("%s/issues/%d/comments", repoPath(owner, repo), number), map[string]string{"body": comment.Body})
 }
 
 // issueComments returns the pull request's conversation comments, oldest first.

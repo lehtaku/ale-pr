@@ -218,12 +218,14 @@ ale-pr pr comment <id> (--body <text> | --body-file <path>)
   "error": {
     "code": "line_not_in_diff",
     "message": "src/app.go:120 (new side) is not part of the diff",
-    "details": { "path": "src/app.go", "side": "new", "line": 120, "commentable_ranges": [[10, 24], [88, 97]] }
+    "details": { "path": "src/app.go", "side": "new", "line": 120, "start_line": null, "commentable_ranges": [[10, 24], [88, 97]] }
   }
 }
 ```
 
-A file that isn't in the diff gives `file_not_in_diff`.
+A file that isn't in the diff gives `file_not_in_diff`. A file the diff lists without hunks, such as a binary file, has no commentable ranges.
+
+Before planning the request, ale-pr also checks that the pull request exists and, for `--reply-to`, that the comment belongs to it (on GitHub: that it's a review comment of this pull request). A missing target is `not_found` (exit 4). On GitHub an inline comment is pinned to the head commit that was read (`commit_id`).
 
 JSON: the created `Comment`, or `DryRun`.
 
@@ -370,6 +372,7 @@ Bitbucket paths are relative to `https://api.bitbucket.org/2.0`, with `{pr}` = `
 
 - Bitbucket returns `reviewers` only when a single pull request is fetched. The listing returns `participants` (with `role`, `approved` and `state`) when asked for with `fields=+values.participants`, so `--unapproved` filters locally without extra requests (verified 2026-12-03). BBQL can't filter on `participants.approved`, `participants.state` or `participants.user.uuid` (HTTP 400, verified 2026-12-03).
 - On GitHub, `--unapproved` adds `reviews(author: <login>, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1)` to the search nodes and filters locally; `@me` is resolved with `GET /user`.
+- Bitbucket's OpenAPI description lists `POST {pr}/comments` under `read:pullrequest:bitbucket`, and `GET {pr}/diff` redirects to `GET /repositories/{workspace}/{repo_slug}/diff/{spec}`, which needs `read:repository:bitbucket` (checked 2026-12-07; the redirect verified live).
 - Bitbucket's activity log includes change requests, but the docs show no example of that entry; its shape is confirmed in phase 5.
 - Bitbucket ignores the `state` parameter when `q` is given, so the state goes into `q`. `reviewers.uuid` can be filtered on; `participants.uuid` can't (HTTP 400 "does not support filtering"). Both verified 2026-11-11.
 - The pull request listing returns at most 50 per page on Bitbucket and 100 per GraphQL page on GitHub.

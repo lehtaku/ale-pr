@@ -552,3 +552,109 @@ func githubApprovalServer(t *testing.T, state string, merged bool, reviews strin
 	t.Cleanup(server.Close)
 	return server
 }
+
+// githubCommentServer serves pull request o/r#5 at head sha5 with a second page of files holding a.go (new lines
+// 10–17, old lines 10–16), review comment 70 of pull request 5 and 71 of pull request 6, and answers a posted
+// comment with comment 90.
+func githubCommentServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/5":
+			_, _ = w.Write([]byte(`{"number": 5, "html_url": "https://github.com/o/r/pull/5", "state": "open",
+  "head": {"ref": "feature", "sha": "sha5"}, "base": {"ref": "main", "repo": {"full_name": "o/r"}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/5/files" && r.URL.Query().Get("page") == "":
+			w.Header().Set("Link", `<`+server.URL+`/repos/o/r/pulls/5/files?per_page=100&page=2>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"filename": "image.png"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/5/files":
+			_, _ = w.Write([]byte(`[{"filename": "a.go", "patch": "@@ -10,7 +10,8 @@ func a() {\n context\n+added"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/comments/70":
+			_, _ = w.Write([]byte(`{"id": 70, "pull_request_url": "https://api.github.com/repos/o/r/pulls/5"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/comments/71":
+			_, _ = w.Write([]byte(`{"id": 71, "pull_request_url": "https://api.github.com/repos/o/r/pulls/56"}`))
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 90, "user": {"id": 7, "login": "me"}, "body": "Nice.", "html_url": "https://github.com/o/r/pull/5#discussion_r90",
+  "created_at": "2026-12-07T10:00:00Z", "updated_at": "2026-12-07T10:00:00Z"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "Not Found"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestCommentRequest(t *testing.T) {
+	line := func(n int) *int { return &n }
+	tests := []struct {
+		name     string
+		comment  domain.NewComment
+		wantPath string
+		wantBody string
+	}{
+		{"general", domain.NewComment{Body: "Nice."}, "/repos/o/r/issues/5/comments", `{"body":"Nice."}`},
+		{"inline new side", domain.NewComment{Body: "Nice.", Location: &domain.Location{Path: "a.go", Side: domain.SideNew, Line: line(17)}},
+			"/repos/o/r/pulls/5/comments", `{"body":"Nice.","commit_id":"sha5","line":17,"path":"a.go","side":"RIGHT"}`},
+		{"inline old range", domain.NewComment{Body: "Nice.", Location: &domain.Location{Path: "a.go", Side: domain.SideOld, Line: line(16), StartLine: line(10)}},
+			"/repos/o/r/pulls/5/comments", `{"body":"Nice.","commit_id":"sha5","line":16,"path":"a.go","side":"LEFT","start_line":10,"start_side":"LEFT"}`},
+		{"reply", domain.NewComment{Body: "Nice.", ReplyTo: "70"}, "/repos/o/r/pulls/5/comments/70/replies", `{"body":"Nice."}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := githubCommentServer(t)
+			request, err := New(server.URL, "secret").CommentRequest(context.Background(), "o", "r", "5", tt.comment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := json.Marshal(request.Body)
+			if request.Method != http.MethodPost || request.URL != server.URL+tt.wantPath || string(body) != tt.wantBody {
+				t.Errorf("request %s %s %s", request.Method, request.URL, body)
+			}
+		})
+	}
+}
+
+func TestCommentRequestChecks(t *testing.T) {
+	line := 17
+	tests := []struct {
+		name    string
+		id      string
+		comment domain.NewComment
+		want    domain.Code
+	}{
+		{"line not in diff", "5", domain.NewComment{Body: "x", Location: &domain.Location{Path: "a.go", Side: domain.SideOld, Line: &line}}, domain.CodeLineNotInDiff},
+		{"binary file", "5", domain.NewComment{Body: "x", Location: &domain.Location{Path: "image.png", Side: domain.SideNew, Line: &line}}, domain.CodeLineNotInDiff},
+		{"file not in diff", "5", domain.NewComment{Body: "x", Location: &domain.Location{Path: "b.go", Side: domain.SideNew, Line: &line}}, domain.CodeFileNotInDiff},
+		{"reply to a comment of another pull request", "5", domain.NewComment{Body: "x", ReplyTo: "71"}, domain.CodeNotFound},
+		{"reply to a conversation comment", "5", domain.NewComment{Body: "x", ReplyTo: "72"}, domain.CodeNotFound},
+		{"missing pull request", "6", domain.NewComment{Body: "x"}, domain.CodeNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := githubCommentServer(t)
+			_, err := New(server.URL, "secret").CommentRequest(context.Background(), "o", "r", tt.id, tt.comment)
+			if !domain.HasCode(err, tt.want) {
+				t.Errorf("error %v, want code %s", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestPostComment(t *testing.T) {
+	server := githubCommentServer(t)
+	provider := New(server.URL, "secret")
+	request, err := provider.CommentRequest(context.Background(), "o", "r", "5", domain.NewComment{Body: "Nice.", ReplyTo: "70"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment, err := provider.PostComment(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if comment.ID != "90" || comment.Body != "Nice." || comment.Author.DisplayName != "me" || comment.URL == nil ||
+		*comment.URL != "https://github.com/o/r/pull/5#discussion_r90" || comment.CreatedAt != "2026-12-07T10:00:00Z" {
+		t.Errorf("comment %+v", comment)
+	}
+}

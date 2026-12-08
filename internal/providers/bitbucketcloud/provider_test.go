@@ -2,6 +2,7 @@ package bitbucketcloud
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -409,4 +410,101 @@ func approvalServer(t *testing.T, state, participant string) *httptest.Server {
 	}))
 	t.Cleanup(server.Close)
 	return server
+}
+
+// commentServer serves pull request ws/repo#42 with a diff of src/a.go (new lines 10–17, old lines 10–16) and
+// comment 7, and answers a posted comment with comment 9.
+func commentServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	const prPath = "/2.0/repositories/ws/repo/pullrequests/42"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == prPath:
+			_, _ = w.Write([]byte(`{"id": 42, "state": "OPEN", "destination": {"repository": {"full_name": "ws/repo"}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == prPath+"/diff":
+			_, _ = w.Write([]byte("diff --git a/src/a.go b/src/a.go\n--- a/src/a.go\n+++ b/src/a.go\n@@ -10,7 +10,8 @@\n"))
+		case r.Method == http.MethodGet && r.URL.Path == prPath+"/comments/7":
+			_, _ = w.Write([]byte(`{"id": 7}`))
+		case r.Method == http.MethodPost && r.URL.Path == prPath+"/comments":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 9, "content": {"raw": "Nice."}, "user": {"uuid": "{me}", "nickname": "me", "display_name": "Me"},
+  "links": {"html": {"href": "https://bitbucket.org/ws/repo/pull-requests/42/_/diff#comment-9"}},
+  "created_on": "2026-12-07T10:00:00+00:00", "updated_on": "2026-12-07T10:00:00+00:00"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"type": "error", "error": {"message": "Resource not found"}}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestCommentRequest(t *testing.T) {
+	line := func(n int) *int { return &n }
+	tests := []struct {
+		name    string
+		comment domain.NewComment
+		want    string
+	}{
+		{"general", domain.NewComment{Body: "Nice."}, `{"content":{"raw":"Nice."}}`},
+		{"inline new side", domain.NewComment{Body: "Nice.", Location: &domain.Location{Path: "src/a.go", Side: domain.SideNew, Line: line(12)}},
+			`{"content":{"raw":"Nice."},"inline":{"path":"src/a.go","to":12}}`},
+		{"inline old range", domain.NewComment{Body: "Nice.", Location: &domain.Location{Path: "src/a.go", Side: domain.SideOld, Line: line(16), StartLine: line(10)}},
+			`{"content":{"raw":"Nice."},"inline":{"from":16,"path":"src/a.go","start_from":10}}`},
+		{"reply", domain.NewComment{Body: "Nice.", ReplyTo: "7"}, `{"content":{"raw":"Nice."},"parent":{"id":7}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := commentServer(t)
+			request, err := New(server.URL+"/2.0", "secret").CommentRequest(context.Background(), "ws", "repo", "42", tt.comment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := json.Marshal(request.Body)
+			if request.Method != http.MethodPost || request.URL != server.URL+"/2.0/repositories/ws/repo/pullrequests/42/comments" || string(body) != tt.want {
+				t.Errorf("request %s %s %s", request.Method, request.URL, body)
+			}
+		})
+	}
+}
+
+func TestCommentRequestChecks(t *testing.T) {
+	line := 17
+	tests := []struct {
+		name    string
+		id      string
+		comment domain.NewComment
+		want    domain.Code
+	}{
+		{"line not in diff", "42", domain.NewComment{Body: "x", Location: &domain.Location{Path: "src/a.go", Side: domain.SideOld, Line: &line}}, domain.CodeLineNotInDiff},
+		{"file not in diff", "42", domain.NewComment{Body: "x", Location: &domain.Location{Path: "src/b.go", Side: domain.SideNew, Line: &line}}, domain.CodeFileNotInDiff},
+		{"reply to missing comment", "42", domain.NewComment{Body: "x", ReplyTo: "8"}, domain.CodeNotFound},
+		{"missing pull request", "43", domain.NewComment{Body: "x"}, domain.CodeNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := commentServer(t)
+			_, err := New(server.URL+"/2.0", "secret").CommentRequest(context.Background(), "ws", "repo", tt.id, tt.comment)
+			if !domain.HasCode(err, tt.want) {
+				t.Errorf("error %v, want code %s", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestPostComment(t *testing.T) {
+	server := commentServer(t)
+	provider := New(server.URL+"/2.0", "secret")
+	request, err := provider.CommentRequest(context.Background(), "ws", "repo", "42", domain.NewComment{Body: "Nice."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment, err := provider.PostComment(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if comment.ID != "9" || comment.Body != "Nice." || comment.Author.DisplayName != "Me" || comment.URL == nil ||
+		*comment.URL != "https://bitbucket.org/ws/repo/pull-requests/42/_/diff#comment-9" || comment.CreatedAt != "2026-12-07T10:00:00Z" {
+		t.Errorf("comment %+v", comment)
+	}
 }

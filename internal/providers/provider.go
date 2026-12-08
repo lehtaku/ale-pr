@@ -24,4 +24,10 @@ type PrProvider interface {
 	ApprovalRequests(ctx context.Context, owner, repo, id string) (domain.ApproveResult, error)
 	// Send sends requests that a planning method returned, in order.
 	Send(ctx context.Context, requests []domain.Request) error
+	// CommentRequest plans posting comment on pull request id of owner/repo. It checks that the pull request exists,
+	// that an inline comment's lines are in the diff and that a reply's comment is in the pull request; it sends
+	// nothing.
+	CommentRequest(ctx context.Context, owner, repo, id string, comment domain.NewComment) (domain.Request, error)
+	// PostComment sends a request that CommentRequest returned and returns the created comment.
+	PostComment(ctx context.Context, request domain.Request) (domain.Comment, error)
 }

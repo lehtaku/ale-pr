@@ -97,6 +97,59 @@ func (p *Provider) Send(ctx context.Context, requests []domain.Request) error {
 	return p.client.http.Send(ctx, requests)
 }
 
+// CommentRequest plans posting comment on pull request id of owner/repo. An inline comment is pinned to the head
+// commit it read; only review comments can be replied to.
+func (p *Provider) CommentRequest(ctx context.Context, owner, repo, id string, comment domain.NewComment) (domain.Request, error) {
+	number, err := strconv.Atoi(id)
+	if err != nil {
+		return domain.Request{}, domain.Errorf(domain.CodeUsage, "%q is not a pull request number", id)
+	}
+	pr, err := p.client.pullRequest(ctx, owner, repo, number)
+	if err != nil {
+		return domain.Request{}, err
+	}
+	if comment.Location != nil {
+		apiFiles, err := p.client.files(ctx, owner, repo, number)
+		if err != nil {
+			return domain.Request{}, err
+		}
+		files := make([]domain.DiffFile, 0, len(apiFiles))
+		for _, f := range apiFiles {
+			files = append(files, domain.NewDiffFile(f.Filename, f.Patch))
+		}
+		if err := domain.CheckDiffLines(files, *comment.Location); err != nil {
+			return domain.Request{}, err
+		}
+	}
+	if comment.ReplyTo != "" {
+		if err := p.checkReplyTarget(ctx, owner, repo, number, comment.ReplyTo); err != nil {
+			return domain.Request{}, err
+		}
+	}
+	return p.client.commentRequest(owner, repo, number, pr.Head.SHA, comment), nil
+}
+
+// checkReplyTarget checks that commentID is a review comment of pull request number.
+func (p *Provider) checkReplyTarget(ctx context.Context, owner, repo string, number int, commentID string) error {
+	target, err := p.client.reviewComment(ctx, owner, repo, commentID)
+	if err != nil && !domain.HasCode(err, domain.CodeNotFound) {
+		return err
+	}
+	if err != nil || !strings.HasSuffix(target.PullRequestURL, fmt.Sprintf("/pulls/%d", number)) {
+		return domain.Errorf(domain.CodeNotFound, "comment %s is not an inline comment of pull request %d; on GitHub only inline comments can be replied to", commentID, number)
+	}
+	return nil
+}
+
+// PostComment sends a request from CommentRequest and returns the created comment.
+func (p *Provider) PostComment(ctx context.Context, request domain.Request) (domain.Comment, error) {
+	var created apiPullRequestComment
+	if _, err := p.client.http.Do(ctx, request.Method, request.URL, request.Body, &created); err != nil {
+		return domain.Comment{}, err
+	}
+	return mapComment(created.ID, created.User, created.Body, created.HTMLURL, created.CreatedAt, created.UpdatedAt), nil
+}
+
 // PullRequests returns at most limit open pull requests of owner/repo, most recently updated first. A reviewer
 // ("@me" or a login) keeps those the user is asked to review, directly or through a team, or has reviewed; unapproved
 // also drops those whose latest approving, changes-requested or dismissed review by the user is an approval.

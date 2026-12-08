@@ -232,6 +232,11 @@ func mapReviewThread(t apiReviewThread) (domain.Thread, bool) {
 }
 
 func generalThread(id int64, author *apiSimpleUser, body, htmlURL string, createdAt, updatedAt time.Time) domain.Thread {
+	comment := mapComment(id, author, body, htmlURL, createdAt, updatedAt)
+	return domain.Thread{ID: comment.ID, Kind: domain.ThreadGeneral, Comments: []domain.Comment{comment}}
+}
+
+func mapComment(id int64, author *apiSimpleUser, body, htmlURL string, createdAt, updatedAt time.Time) domain.Comment {
 	comment := domain.Comment{
 		ID:        strconv.FormatInt(id, 10),
 		Author:    mapSimpleUser(author),
@@ -242,5 +247,5 @@ func generalThread(id int64, author *apiSimpleUser, body, htmlURL string, create
 	if htmlURL != "" {
 		comment.URL = &htmlURL
 	}
-	return domain.Thread{ID: comment.ID, Kind: domain.ThreadGeneral, Comments: []domain.Comment{comment}}
+	return comment
 }

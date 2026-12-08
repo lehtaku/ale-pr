@@ -88,3 +88,9 @@ func NewErrorItem(scope string, err error) ErrorItem {
 	}
 	return ErrorItem{Scope: scope, Code: CodeInternal, Message: err.Error()}
 }
+
+// HasCode reports whether err is an Error with code.
+func HasCode(err error, code Code) bool {
+	var domainErr *Error
+	return errors.As(err, &domainErr) && domainErr.Code == code
+}

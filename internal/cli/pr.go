@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 
@@ -17,7 +18,7 @@ import (
 
 func newPRCommand(flags *globalFlags) *cobra.Command {
 	pr := &cobra.Command{Use: "pr", Short: "Work with pull requests"}
-	pr.AddCommand(newPRApproveCommand(flags), newPRListCommand(flags), newPRShowCommand(flags))
+	pr.AddCommand(newPRApproveCommand(flags), newPRCommentCommand(flags), newPRListCommand(flags), newPRShowCommand(flags))
 	return pr
 }
 
@@ -140,6 +141,109 @@ func newPRApproveCommand(flags *globalFlags) *cobra.Command {
 	return cmd
 }
 
+type commentFlags struct {
+	body, bodyFile, file, side, replyTo string
+	line, startLine                     int
+	dryRun                              bool
+}
+
+func newPRCommentCommand(flags *globalFlags) *cobra.Command {
+	var cf commentFlags
+	cmd := &cobra.Command{
+		Use:   "comment <id>",
+		Short: "Comment on a pull request, on lines of its diff, or in reply to a comment",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			comment, err := newComment(cmd, cf)
+			if err != nil {
+				return err
+			}
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			repo, err := currentRepo(flags)
+			if err != nil {
+				return err
+			}
+			created, requests, err := services.CommentOnPullRequest(cmd.Context(), cfg, flags.profile, repo, args[0], comment, cf.dryRun)
+			if err != nil {
+				return err
+			}
+			switch {
+			case cf.dryRun && flags.json:
+				return writeJSON(cmd.OutOrStdout(), domain.DryRun{DryRun: true, Requests: requests})
+			case cf.dryRun:
+				return writeRequests(cmd.OutOrStdout(), "Would comment by sending:", requests)
+			case flags.json:
+				return writeJSON(cmd.OutOrStdout(), created)
+			}
+			return writeComment(cmd.OutOrStdout(), created)
+		},
+	}
+	fs := cmd.Flags()
+	fs.StringVar(&cf.body, "body", "", "the comment text, in Markdown")
+	fs.StringVar(&cf.bodyFile, "body-file", "", "read the comment text from this file; - reads stdin")
+	fs.StringVar(&cf.file, "file", "", "comment on this file's lines of the diff (needs --line)")
+	fs.IntVar(&cf.line, "line", 0, "with --file, the line to comment on, or the last line of a range")
+	fs.StringVar(&cf.side, "side", string(domain.SideNew), "with --file, the side of the diff --line refers to: new or old")
+	fs.IntVar(&cf.startLine, "start-line", 0, "with --file, the first line of a range that ends at --line")
+	fs.StringVar(&cf.replyTo, "reply-to", "", "reply in the thread of this comment ID")
+	fs.BoolVar(&cf.dryRun, "dry-run", false, "print the request that would be sent and send nothing")
+	return cmd
+}
+
+// newComment builds the comment from the flags, reading the text from --body or --body-file.
+func newComment(cmd *cobra.Command, cf commentFlags) (domain.NewComment, error) {
+	fs := cmd.Flags()
+	if fs.Changed("body") == fs.Changed("body-file") {
+		return domain.NewComment{}, domain.Errorf(domain.CodeUsage, "give exactly one of --body and --body-file")
+	}
+	if fs.Changed("reply-to") && cf.replyTo == "" {
+		return domain.NewComment{}, domain.Errorf(domain.CodeUsage, "--reply-to is empty")
+	}
+	comment := domain.NewComment{Body: cf.body, ReplyTo: cf.replyTo}
+	if fs.Changed("body-file") {
+		body, err := readBodyFile(cmd.InOrStdin(), cf.bodyFile)
+		if err != nil {
+			return domain.NewComment{}, err
+		}
+		comment.Body = body
+	}
+
+	if !fs.Changed("file") {
+		for _, name := range []string{"line", "side", "start-line"} {
+			if fs.Changed(name) {
+				return domain.NewComment{}, domain.Errorf(domain.CodeUsage, "--%s needs --file", name)
+			}
+		}
+		return comment, nil
+	}
+	if !fs.Changed("line") {
+		return domain.NewComment{}, domain.Errorf(domain.CodeUsage, "--file needs --line")
+	}
+	comment.Location = &domain.Location{Path: cf.file, Side: domain.Side(cf.side), Line: &cf.line}
+	if fs.Changed("start-line") {
+		comment.Location.StartLine = &cf.startLine
+	}
+	return comment, nil
+}
+
+// readBodyFile reads path, or stdin when path is "-".
+func readBodyFile(stdin io.Reader, path string) (string, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return "", domain.Errorf(domain.CodeUsage, "reading --body-file: %v", err)
+	}
+	return string(data), nil
+}
+
 // currentRepo returns --repo, or host/owner/repo of the current directory's origin remote.
 func currentRepo(flags *globalFlags) (string, error) {
 	if flags.repo != "" {
@@ -155,23 +259,37 @@ func writeApproveResult(w io.Writer, result domain.ApproveResult) error {
 		_, err := fmt.Fprintf(w, "Already approved %s; nothing sent.\n", target)
 		return err
 	case domain.OutcomeWouldApprove:
-		var b strings.Builder
-		fmt.Fprintf(&b, "Would approve %s by sending:\n", target)
-		for _, r := range result.Requests {
-			fmt.Fprintf(&b, "  %s %s", r.Method, r.URL)
-			if r.Body != nil {
-				body, err := json.Marshal(r.Body)
-				if err != nil {
-					return err
-				}
-				fmt.Fprintf(&b, " %s", body)
-			}
-			b.WriteString("\n")
-		}
-		_, err := io.WriteString(w, b.String())
-		return err
+		return writeRequests(w, fmt.Sprintf("Would approve %s by sending:", target), result.Requests)
 	}
 	_, err := fmt.Fprintf(w, "Approved %s.\n", target)
+	return err
+}
+
+// writeRequests prints heading, then each request with its JSON body on one line.
+func writeRequests(w io.Writer, heading string, requests []domain.Request) error {
+	var b strings.Builder
+	b.WriteString(heading + "\n")
+	for _, r := range requests {
+		fmt.Fprintf(&b, "  %s %s", r.Method, r.URL)
+		if r.Body != nil {
+			body, err := json.Marshal(r.Body)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&b, " %s", body)
+		}
+		b.WriteString("\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeComment(w io.Writer, comment domain.Comment) error {
+	if comment.URL == nil {
+		_, err := fmt.Fprintf(w, "Posted comment %s.\n", comment.ID)
+		return err
+	}
+	_, err := fmt.Fprintf(w, "Posted comment %s: %s\n", comment.ID, *comment.URL)
 	return err
 }
 
