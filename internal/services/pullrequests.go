@@ -50,6 +50,49 @@ func ApprovePullRequest(ctx context.Context, cfg *config.Config, profileName, re
 	return result, nil
 }
 
+// ReviewerList is the result of ListReviewers.
+type ReviewerList struct {
+	Repo      string            `json:"repo"`
+	ID        string            `json:"id"`
+	Reviewers []domain.Reviewer `json:"reviewers"`
+}
+
+// ListReviewers returns the reviewers of pull request id of repo (host/owner/repo), as ShowPullRequest maps them.
+func ListReviewers(ctx context.Context, cfg *config.Config, profileName, repo, id string) (ReviewerList, error) {
+	pr, err := ShowPullRequest(ctx, cfg, profileName, repo, id)
+	if err != nil {
+		return ReviewerList{}, err
+	}
+	return ReviewerList{Repo: pr.Repo, ID: pr.ID, Reviewers: pr.Reviewers}, nil
+}
+
+// ChangeReviewers requests reviews from add and withdraws those of remove on pull request id of repo
+// (host/owner/repo); with dryRun it only reports the requests it would send.
+func ChangeReviewers(ctx context.Context, cfg *config.Config, profileName, repo, id string, add, remove []string, dryRun bool) (domain.ReviewersResult, error) {
+	number, err := pullRequestNumber(id)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	if len(add)+len(remove) == 0 || slices.Contains(add, "") || slices.Contains(remove, "") {
+		return domain.ReviewersResult{}, domain.Errorf(domain.CodeUsage, "--add and --remove don't take empty users")
+	}
+	provider, err := providerFor(cfg, profileName, repo)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	segments := strings.Split(repo, "/")
+	result, err := provider.ReviewerRequests(ctx, segments[1], segments[2], number, add, remove)
+	if err != nil || result.Result != domain.OutcomeWouldUpdate || dryRun {
+		return result, err
+	}
+	if err := provider.Send(ctx, result.Requests); err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	result.Result = domain.OutcomeUpdated
+	result.Requests = []domain.Request{}
+	return result, nil
+}
+
 // CommentOnPullRequest posts comment on pull request id of repo (host/owner/repo) and returns the created comment;
 // with dryRun it only returns the request it would send.
 func CommentOnPullRequest(ctx context.Context, cfg *config.Config, profileName, repo, id string, comment domain.NewComment, dryRun bool) (domain.Comment, []domain.Request, error) {

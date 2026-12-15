@@ -137,6 +137,26 @@ type ApproveResult struct {
 	Requests []Request      `json:"requests"`
 }
 
+// ReviewersOutcome is what pr reviewers did when changing reviewers.
+type ReviewersOutcome string
+
+const (
+	OutcomeUpdated     ReviewersOutcome = "updated"
+	OutcomeWouldUpdate ReviewersOutcome = "would_update"
+	OutcomeUnchanged   ReviewersOutcome = "unchanged"
+)
+
+// ReviewersResult is the result of changing reviewers with pr reviewers. Added and Removed hold only the users the
+// change affects; Requests is filled only for would_update.
+type ReviewersResult struct {
+	Repo     string           `json:"repo"`
+	ID       string           `json:"id"`
+	Result   ReviewersOutcome `json:"result"`
+	Added    []User           `json:"added"`
+	Removed  []User           `json:"removed"`
+	Requests []Request        `json:"requests"`
+}
+
 // FormatTime formats t as a UTC RFC 3339 timestamp with second precision.
 func FormatTime(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(time.RFC3339)

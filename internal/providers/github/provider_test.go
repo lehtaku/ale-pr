@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -656,5 +657,105 @@ func TestPostComment(t *testing.T) {
 	if comment.ID != "90" || comment.Body != "Nice." || comment.Author.DisplayName != "me" || comment.URL == nil ||
 		*comment.URL != "https://github.com/o/r/pull/5#discussion_r90" || comment.CreatedAt != "2026-12-07T10:00:00Z" {
 		t.Errorf("comment %+v", comment)
+	}
+}
+
+// githubReviewersServer serves the user 7 (me), the users bob (3), cid (4) and author (1), and pull request o/r#5 in
+// state by author with the requested reviewers ann (2) and bob.
+func githubReviewersServer(t *testing.T, state string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method != http.MethodGet:
+			http.Error(w, "unexpected write", http.StatusTeapot)
+		case r.URL.Path == "/user":
+			_, _ = w.Write([]byte(`{"id": 7, "login": "me"}`))
+		case r.URL.Path == "/users/bob":
+			_, _ = w.Write([]byte(`{"id": 3, "login": "bob", "name": "Bob B"}`))
+		case r.URL.Path == "/users/cid":
+			_, _ = w.Write([]byte(`{"id": 4, "login": "cid", "name": null}`))
+		case r.URL.Path == "/users/author":
+			_, _ = w.Write([]byte(`{"id": 1, "login": "author"}`))
+		case r.URL.Path == "/repos/o/r/pulls/5":
+			_, _ = fmt.Fprintf(w, `{"number": 5, "html_url": "https://github.com/o/r/pull/5", "state": %q, "merged": false,
+  "user": {"id": 1, "login": "author"}, "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+  "requested_reviewers": [{"id": 2, "login": "ann"}, {"id": 3, "login": "bob"}]}`, state)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "Not Found"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestReviewerRequests(t *testing.T) {
+	tests := []struct {
+		name         string
+		add, remove  []string
+		want         domain.ReviewersOutcome
+		wantRequests []string
+	}{
+		{"add and remove", []string{"cid", "@me"}, []string{"bob"}, domain.OutcomeWouldUpdate,
+			[]string{`POST {"reviewers":["cid","me"]}`, `DELETE {"reviewers":["bob"]}`}},
+		{"add only", []string{"cid", "bob"}, nil, domain.OutcomeWouldUpdate, []string{`POST {"reviewers":["cid"]}`}},
+		{"remove only", nil, []string{"bob", "cid"}, domain.OutcomeWouldUpdate, []string{`DELETE {"reviewers":["bob"]}`}},
+		{"nothing to change", []string{"bob"}, []string{"cid"}, domain.OutcomeUnchanged, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := githubReviewersServer(t, "open")
+			result, err := New(server.URL, "secret").ReviewerRequests(context.Background(), "o", "r", "5", tt.add, tt.remove)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range result.Requests {
+				if r.URL != server.URL+"/repos/o/r/pulls/5/requested_reviewers" {
+					t.Errorf("URL %s", r.URL)
+				}
+				body, _ := json.Marshal(r.Body)
+				got = append(got, r.Method+" "+string(body))
+			}
+			if result.Repo != "github.com/o/r" || result.ID != "5" || result.Result != tt.want || !slices.Equal(got, tt.wantRequests) {
+				t.Errorf("result %+v, requests %v", result, got)
+			}
+		})
+	}
+}
+
+func TestReviewerRequestsUsers(t *testing.T) {
+	server := githubReviewersServer(t, "open")
+	result, err := New(server.URL, "secret").ReviewerRequests(context.Background(), "o", "r", "5", []string{"cid"}, []string{"bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Added) != 1 || result.Added[0].ID != "4" || result.Added[0].DisplayName != "cid" ||
+		len(result.Removed) != 1 || result.Removed[0].ID != "3" || result.Removed[0].DisplayName != "Bob B" {
+		t.Errorf("added %+v, removed %+v", result.Added, result.Removed)
+	}
+}
+
+func TestReviewerRequestsErrors(t *testing.T) {
+	tests := []struct {
+		name, state string
+		add         []string
+		code        domain.Code
+		message     string
+	}{
+		{"unknown user", "open", []string{"nobody"}, domain.CodeNotFound, `GitHub user "nobody" not found`},
+		{"not a login", "open", []string{"Some One"}, domain.CodeUsage, `a GitHub user is @me or a login, not "Some One"`},
+		{"author", "open", []string{"author"}, domain.CodeUsage, "author is the pull request's author and can't review it"},
+		{"closed", "closed", []string{"cid"}, domain.CodeUsage, "pull request 5 is closed; only the reviewers of open pull requests can be changed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := githubReviewersServer(t, tt.state)
+			_, err := New(server.URL, "secret").ReviewerRequests(context.Background(), "o", "r", "5", tt.add, nil)
+			var domainErr *domain.Error
+			if !errors.As(err, &domainErr) || domainErr.Code != tt.code || domainErr.Message != tt.message {
+				t.Errorf("error %v", err)
+			}
+		})
 	}
 }

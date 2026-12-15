@@ -265,6 +265,20 @@ func (c *client) approveRequest(owner, repo string, number int, headSHA string) 
 		map[string]string{"event": "APPROVE", "commit_id": headSHA})
 }
 
+// user returns the user with login.
+func (c *client) user(ctx context.Context, login string) (apiUser, error) {
+	var user apiUser
+	_, err := c.http.Do(ctx, http.MethodGet, "users/"+url.PathEscape(login), nil, &user)
+	return user, err
+}
+
+// reviewRequestsRequest returns the request that requests reviews from logins (POST) or withdraws their review
+// requests (DELETE).
+func (c *client) reviewRequestsRequest(method, owner, repo string, number int, logins []string) domain.Request {
+	return c.http.NewRequest(method, fmt.Sprintf("%s/pulls/%d/requested_reviewers", repoPath(owner, repo), number),
+		map[string][]string{"reviewers": logins})
+}
+
 // files returns the pull request's changed files; GitHub lists at most 3000.
 func (c *client) files(ctx context.Context, owner, repo string, number int) ([]apiPullRequestFile, error) {
 	var files []apiPullRequestFile

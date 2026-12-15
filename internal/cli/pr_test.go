@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// prConfig serves the user {me}, approving as {me}, Bitbucket pull request 42 of ws/repo with one inline thread and
+// prConfig serves the user {me}, the users {a11} (Ann), {c1d} (Cid) and {a}, approving as {me}, changing reviewers, Bitbucket pull request 42 of ws/repo with one inline thread and
 // a diff of src/a.go (new lines 10–13), comment 9 for any posted comment, a listing of two open pull requests of which
 // the first is a draft, and workspace ws with repositories repo and broken, whose listing fails. It writes a config
 // with a Bitbucket profile for ws/*.
@@ -30,11 +30,17 @@ func prConfig(t *testing.T) {
   "destination": {"branch": {"name": "main"}, "repository": {"full_name": "ws/repo"}},
   "created_on": "2026-10-30T08:00:00+00:00", "updated_on": "2026-10-31T09:15:00+00:00",
   "links": {"html": {"href": "https://bitbucket.org/ws/repo/pull-requests/42"}},
-  "reviewers": [{"uuid": "{ann}", "nickname": "ann", "display_name": "Ann"}, {"uuid": "{bob}", "nickname": "bob", "display_name": "Bob"}],
-  "participants": [{"user": {"uuid": "{ann}", "nickname": "ann", "display_name": "Ann"}, "role": "REVIEWER", "approved": true, "state": "approved"}]
+  "reviewers": [{"uuid": "{a11}", "nickname": "ann", "display_name": "Ann"}, {"uuid": "{b0b}", "nickname": "bob", "display_name": "Bob"}],
+  "participants": [{"user": {"uuid": "{a11}", "nickname": "ann", "display_name": "Ann"}, "role": "REVIEWER", "approved": true, "state": "approved"}]
 }`))
 		case r.URL.Path == "/2.0/user":
 			_, _ = w.Write([]byte(`{"uuid": "{me}", "nickname": "me", "display_name": "Me"}`))
+		case r.URL.Path == "/2.0/users/{a11}":
+			_, _ = w.Write([]byte(`{"uuid": "{a11}", "nickname": "ann", "display_name": "Ann"}`))
+		case r.URL.Path == "/2.0/users/{c1d}":
+			_, _ = w.Write([]byte(`{"uuid": "{c1d}", "nickname": "cid", "display_name": "Cid"}`))
+		case r.URL.Path == "/2.0/users/{a}":
+			_, _ = w.Write([]byte(`{"uuid": "{a}", "nickname": "author", "display_name": "Author Person"}`))
 		case r.Method == http.MethodPost && r.URL.Path == prPath+"/approve":
 			_, _ = w.Write([]byte(`{"user": {"uuid": "{me}"}, "role": "PARTICIPANT", "approved": true, "state": "approved"}`))
 		case r.URL.Path == "/2.0/repositories/ws":
@@ -60,7 +66,7 @@ func prConfig(t *testing.T) {
 		case r.URL.Path == prPath+"/comments":
 			_, _ = w.Write([]byte(`{"values": [
   {"id": 1, "inline": {"path": "src/a.go", "to": 12, "start_to": 10}, "content": {"raw": "Rename this.\nIt's unclear."},
-   "user": {"uuid": "{ann}", "display_name": "Ann"}, "created_on": "2026-10-31T10:00:00+00:00", "updated_on": "2026-10-31T10:00:00+00:00"},
+   "user": {"uuid": "{a11}", "display_name": "Ann"}, "created_on": "2026-10-31T10:00:00+00:00", "updated_on": "2026-10-31T10:00:00+00:00"},
   {"id": 2, "parent": {"id": 1}, "content": {"raw": "Done."}, "user": {"uuid": "{a}", "display_name": "Author Person"},
    "created_on": "2026-10-31T10:02:00+00:00", "updated_on": "2026-10-31T10:02:00+00:00"}
 ]}`))
@@ -396,6 +402,106 @@ func TestPRCommentUsageErrors(t *testing.T) {
 			args := append([]string{"pr", "comment", "42", "--repo", "bitbucket.org/ws/repo"}, tt.args...)
 			code, stdout, stderr := runArgs(args...)
 			if code != 2 || stdout != "" || stderr != "ale-pr: "+tt.message+"\n" {
+				t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestPRReviewersList(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "reviewers", "42", "--repo", "bitbucket.org/ws/repo")
+	want := "NAME  STATUS\nAnn   approved\nBob   none\n"
+	if code != 0 || stderr != "" || stdout != want {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRReviewersListJSON(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "reviewers", "42", "--repo", "bitbucket.org/ws/repo", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var got struct {
+		Repo      string `json:"repo"`
+		ID        string `json:"id"`
+		Reviewers []struct {
+			User   struct{ ID string } `json:"user"`
+			Status string              `json:"status"`
+		} `json:"reviewers"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout isn't JSON: %v\n%s", err, stdout)
+	}
+	if got.Repo != "bitbucket.org/ws/repo" || got.ID != "42" || len(got.Reviewers) != 2 ||
+		got.Reviewers[0].User.ID != "{a11}" || got.Reviewers[0].Status != "approved" {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestPRReviewers(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "reviewers", "42", "--repo", "bitbucket.org/ws/repo", "--add", "{c1d}", "--remove", "{a11},@me")
+	want := "Updated the reviewers of bitbucket.org/ws/repo#42: added Cid; removed Ann.\n"
+	if code != 0 || stderr != "" || stdout != want {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRReviewersDryRun(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "reviewers", "42", "--repo", "bitbucket.org/ws/repo", "--remove", "{a11}", "--dry-run")
+	if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "Would update the reviewers of bitbucket.org/ws/repo#42 by sending:\n  PUT http://") ||
+		!strings.HasSuffix(stdout, `/2.0/repositories/ws/repo/pullrequests/42 {"reviewers":[{"uuid":"{b0b}"}]}`+"\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRReviewersUnchanged(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "reviewers", "42", "--repo", "bitbucket.org/ws/repo", "--remove", "{c1d}")
+	if code != 0 || stderr != "" || stdout != "No reviewer changes for bitbucket.org/ws/repo#42; nothing sent.\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestPRReviewersJSON(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "reviewers", "42", "--repo", "bitbucket.org/ws/repo", "--add", "{c1d}", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout isn't JSON: %v\n%s", err, stdout)
+	}
+	added, _ := got["added"].([]any)
+	if got["result"] != "updated" || len(added) != 1 || got["removed"] == nil || got["requests"] == nil {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestPRReviewersErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		code    int
+		message string
+	}{
+		{"dry run without change", []string{"--dry-run"}, 2, "--dry-run needs --add or --remove"},
+		{"empty user", []string{"--add", "{c1d},"}, 2, "--add and --remove don't take empty users"},
+		{"no users", []string{"--add", ""}, 2, "--add and --remove don't take empty users"},
+		{"add and remove", []string{"--add", "{c1d}", "--remove", "{c1d}"}, 2, "Cid is given to both --add and --remove"},
+		{"author", []string{"--add", "{a}"}, 2, "Author Person is the pull request's author and can't review it"},
+		{"unknown user", []string{"--add", "{dead}"}, 4, `Bitbucket user "{dead}" not found`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prConfig(t)
+			args := append([]string{"pr", "reviewers", "42", "--repo", "bitbucket.org/ws/repo"}, tt.args...)
+			code, stdout, stderr := runArgs(args...)
+			if code != tt.code || stdout != "" || stderr != "ale-pr: "+tt.message+"\n" {
 				t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 			}
 		})

@@ -4,7 +4,7 @@ A command-line tool for routine code-review work on pull requests across Git hos
 
 Supported platforms: Bitbucket Cloud and GitHub.
 
-**Status:** early development. Working so far: `auth set`, `auth test`, `pr show`, `pr list`, `pr approve` and `pr comment`. The planned interface is in [docs/spec.md](docs/spec.md); see [Not implemented yet](#not-implemented-yet).
+**Status:** early development. Working so far: `auth set`, `auth test`, `pr show`, `pr list`, `pr approve`, `pr comment` and `pr reviewers`. The planned interface is in [docs/spec.md](docs/spec.md); see [Not implemented yet](#not-implemented-yet).
 
 ## Install
 
@@ -46,7 +46,7 @@ Create an API token with scopes at [Atlassian account → Security → API token
 |---|---|
 | `read:user:bitbucket` | `auth test`, and `@me` in later commands |
 | `read:pullrequest:bitbucket` | `pr show`, `pr list`, `pr comment` (Bitbucket lists posting comments under the read scope) |
-| `write:pullrequest:bitbucket` | `pr approve`; later `pr unblock` (removing your change request) |
+| `write:pullrequest:bitbucket` | `pr approve`, `pr reviewers` (changing reviewers); later `pr unblock` (removing your change request) |
 | `read:repository:bitbucket` | `pr list --all-repos` (listing a workspace's repositories); the diff-line check of `pr comment` (Bitbucket redirects a pull request's diff to the repository diff) |
 
 The scopes per endpoint come from Bitbucket's OpenAPI description. The commands that work today need all four.
@@ -58,7 +58,7 @@ Create a [fine-grained personal access token](https://github.com/settings/person
 | Permission | Used by |
 |---|---|
 | Metadata: read (added automatically) | every command |
-| Pull requests: read and write | `pr show`, `pr list`, `pr approve`, `pr comment`; later `pr unblock` (write is needed for approving, commenting and dismissing your review) |
+| Pull requests: read and write | `pr show`, `pr list`, `pr approve`, `pr comment`, `pr reviewers`; later `pr unblock` (write is needed for approving, commenting, requesting reviews and dismissing your review) |
 
 `auth test` works with any valid token. No Issues permission is needed: `pr show` reads conversation comments with the Pull requests permission.
 
@@ -255,6 +255,34 @@ Posted comment 1234568: https://github.com/<owner>/<repo>/pull/42#discussion_r12
 - Before posting a comment on lines, ale-pr checks them against the pull request's diff: the file must be in the diff, and the whole range must lie inside one hunk on the chosen side (added, removed or context lines). Otherwise nothing is posted and the command exits 5; with `--json`, the error's `details.commentable_ranges` lists the ranges that can be commented on.
 - On GitHub, a comment on lines is tied to the head commit ale-pr read, and only inline comments can be replied to; a reply to a conversation comment is refused (exit 4).
 - `--json` prints the created comment, or with `--dry-run` the request that would be sent (`{"dry_run": true, "requests": [...]}`).
+
+### `ale-pr pr reviewers <id>`
+
+Lists a pull request's reviewers, or requests or withdraws reviews.
+
+```sh
+ale-pr pr reviewers 42                                   # list reviewers and their status
+ale-pr pr reviewers 42 --add <account-id> --dry-run      # show the request without sending it
+ale-pr pr reviewers 42 --add <login>,<login> --remove <login> --repo github.com/<owner>/<repo>
+```
+
+```
+NAME      STATUS
+Some One  approved
+Updated the reviewers of bitbucket.org/<ws>/<repo>#42: added Other Person.
+```
+
+| Flag | Meaning |
+|---|---|
+| `--add <user>` | request a review from this user; repeat or separate with commas |
+| `--remove <user>` | withdraw this user's review request; repeat or separate with commas |
+| `--dry-run` | do the reads and checks, print the HTTP requests that would be sent, and send nothing; needs `--add` or `--remove` |
+
+- A user is `@me`; on Bitbucket an account UUID (`{…}`) or an Atlassian account ID (the ID Jira uses too); on GitHub a login. Names aren't looked up: Bitbucket display names can be nicknames, so look the person up elsewhere, for example in Jira, and pass the ID.
+- Every user is looked up first. An unknown user is refused (exit 4), and so is adding the pull request's author (exit 2); nothing is sent.
+- Users already requested aren't added again, and users who aren't requested aren't removed. When nothing changes, nothing is sent and the command still succeeds (`unchanged` with `--json`).
+- On Bitbucket, the whole new reviewer list is sent in one request, so a reviewer change someone makes between ale-pr's read and write is overwritten. On GitHub, a review request ends when the reviewer submits a review: `--add` then asks them for a new review, and `--remove` doesn't touch reviews already submitted.
+- Listing works on any pull request; changing reviewers only on open ones (exit 2 otherwise). GitHub's own refusals, such as a reviewer who isn't a collaborator, come back as API errors (exit 7).
 
 ### Not implemented yet
 

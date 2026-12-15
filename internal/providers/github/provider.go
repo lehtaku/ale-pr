@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -90,6 +91,84 @@ func (p *Provider) ApprovalRequests(ctx context.Context, owner, repo, id string)
 	result.Result = domain.OutcomeWouldApprove
 	result.Requests = []domain.Request{p.client.approveRequest(owner, repo, number, pr.Head.SHA)}
 	return result, nil
+}
+
+// ReviewerRequests plans requesting reviews from add and withdrawing the review requests of remove on pull request
+// id of owner/repo: a POST for the additions, then a DELETE for the removals, or nothing when no request changes.
+func (p *Provider) ReviewerRequests(ctx context.Context, owner, repo, id string, add, remove []string) (domain.ReviewersResult, error) {
+	number, err := strconv.Atoi(id)
+	if err != nil {
+		return domain.ReviewersResult{}, domain.Errorf(domain.CodeUsage, "%q is not a pull request number", id)
+	}
+	pr, err := p.client.pullRequest(ctx, owner, repo, number)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	if state := mapState(pr.State, pr.Merged); state != domain.PullRequestOpen {
+		return domain.ReviewersResult{}, domain.Errorf(domain.CodeUsage, "pull request %s is %s; only the reviewers of open pull requests can be changed", id, state)
+	}
+	addUsers, err := p.users(ctx, add)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	removeUsers, err := p.users(ctx, remove)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	current := make([]domain.User, 0, len(pr.RequestedReviewers))
+	for _, u := range pr.RequestedReviewers {
+		current = append(current, mapSimpleUser(&u))
+	}
+	added, removed, err := domain.ReviewerChange(current, addUsers, removeUsers, mapSimpleUser(pr.User))
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+
+	result := domain.ReviewersResult{Repo: webHost(pr.HTMLURL) + "/" + pr.Base.Repo.FullName, ID: strconv.Itoa(pr.Number),
+		Result: domain.OutcomeUnchanged, Added: added, Removed: removed, Requests: []domain.Request{}}
+	if len(added) > 0 {
+		result.Requests = append(result.Requests, p.client.reviewRequestsRequest(http.MethodPost, owner, repo, number, logins(added)))
+	}
+	if len(removed) > 0 {
+		result.Requests = append(result.Requests, p.client.reviewRequestsRequest(http.MethodDelete, owner, repo, number, logins(removed)))
+	}
+	if len(result.Requests) > 0 {
+		result.Result = domain.OutcomeWouldUpdate
+	}
+	return result, nil
+}
+
+// users looks up each user: "@me" is the token's user, anything else a login.
+func (p *Provider) users(ctx context.Context, ids []string) ([]domain.User, error) {
+	users := make([]domain.User, 0, len(ids))
+	for _, id := range ids {
+		var user apiUser
+		var err error
+		switch {
+		case id == "@me":
+			user, err = p.client.currentUser(ctx)
+		case login.MatchString(id):
+			user, err = p.client.user(ctx, id)
+			if domain.HasCode(err, domain.CodeNotFound) {
+				return nil, domain.Errorf(domain.CodeNotFound, "GitHub user %q not found", id)
+			}
+		default:
+			return nil, domain.Errorf(domain.CodeUsage, "a GitHub user is @me or a login, not %q", id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, mapUser(user))
+	}
+	return users, nil
+}
+
+func logins(users []domain.User) []string {
+	result := make([]string, 0, len(users))
+	for _, u := range users {
+		result = append(result, *u.Username)
+	}
+	return result
 }
 
 // Send sends requests in order.

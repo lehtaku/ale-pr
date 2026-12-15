@@ -18,7 +18,8 @@ import (
 
 func newPRCommand(flags *globalFlags) *cobra.Command {
 	pr := &cobra.Command{Use: "pr", Short: "Work with pull requests"}
-	pr.AddCommand(newPRApproveCommand(flags), newPRCommentCommand(flags), newPRListCommand(flags), newPRShowCommand(flags))
+	pr.AddCommand(newPRApproveCommand(flags), newPRCommentCommand(flags), newPRListCommand(flags), newPRReviewersCommand(flags),
+		newPRShowCommand(flags))
 	return pr
 }
 
@@ -137,6 +138,53 @@ func newPRApproveCommand(flags *globalFlags) *cobra.Command {
 			return writeApproveResult(cmd.OutOrStdout(), result)
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the requests that would be sent and send nothing")
+	return cmd
+}
+
+func newPRReviewersCommand(flags *globalFlags) *cobra.Command {
+	var add, remove []string
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   "reviewers <id>",
+		Short: "List a pull request's reviewers, or request or withdraw reviews",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			changing := cmd.Flags().Changed("add") || cmd.Flags().Changed("remove")
+			if dryRun && !changing {
+				return domain.Errorf(domain.CodeUsage, "--dry-run needs --add or --remove")
+			}
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			repo, err := currentRepo(flags)
+			if err != nil {
+				return err
+			}
+			if !changing {
+				list, err := services.ListReviewers(cmd.Context(), cfg, flags.profile, repo, args[0])
+				if err != nil {
+					return err
+				}
+				if flags.json {
+					return writeJSON(cmd.OutOrStdout(), list)
+				}
+				return writeReviewerList(cmd.OutOrStdout(), list.Reviewers)
+			}
+			result, err := services.ChangeReviewers(cmd.Context(), cfg, flags.profile, repo, args[0], add, remove, dryRun)
+			if err != nil {
+				return err
+			}
+			if flags.json {
+				return writeJSON(cmd.OutOrStdout(), result)
+			}
+			return writeReviewersResult(cmd.OutOrStdout(), result)
+		},
+	}
+	users := "@me, a GitHub login, or a Bitbucket account UUID or Atlassian account ID; repeat or separate with commas"
+	cmd.Flags().StringSliceVar(&add, "add", nil, "request reviews from these users: "+users)
+	cmd.Flags().StringSliceVar(&remove, "remove", nil, "withdraw the review requests of these users: "+users)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the requests that would be sent and send nothing")
 	return cmd
 }
@@ -263,6 +311,47 @@ func writeApproveResult(w io.Writer, result domain.ApproveResult) error {
 	}
 	_, err := fmt.Fprintf(w, "Approved %s.\n", target)
 	return err
+}
+
+func writeReviewerList(w io.Writer, reviewers []domain.Reviewer) error {
+	if len(reviewers) == 0 {
+		_, err := io.WriteString(w, "No reviewers.\n")
+		return err
+	}
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "NAME\tSTATUS")
+	for _, r := range reviewers {
+		_, _ = fmt.Fprintf(table, "%s\t%s\n", r.User.DisplayName, strings.ReplaceAll(string(r.Status), "_", " "))
+	}
+	return table.Flush()
+}
+
+func writeReviewersResult(w io.Writer, result domain.ReviewersResult) error {
+	target := result.Repo + "#" + result.ID
+	switch result.Result {
+	case domain.OutcomeUnchanged:
+		_, err := fmt.Fprintf(w, "No reviewer changes for %s; nothing sent.\n", target)
+		return err
+	case domain.OutcomeWouldUpdate:
+		return writeRequests(w, fmt.Sprintf("Would update the reviewers of %s by sending:", target), result.Requests)
+	}
+	var changes []string
+	if len(result.Added) > 0 {
+		changes = append(changes, "added "+displayNames(result.Added))
+	}
+	if len(result.Removed) > 0 {
+		changes = append(changes, "removed "+displayNames(result.Removed))
+	}
+	_, err := fmt.Fprintf(w, "Updated the reviewers of %s: %s.\n", target, strings.Join(changes, "; "))
+	return err
+}
+
+func displayNames(users []domain.User) string {
+	names := make([]string, 0, len(users))
+	for _, u := range users {
+		names = append(names, u.DisplayName)
+	}
+	return strings.Join(names, ", ")
 }
 
 // writeRequests prints heading, then each request with its JSON body on one line.

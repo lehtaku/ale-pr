@@ -508,3 +508,103 @@ func TestPostComment(t *testing.T) {
 		t.Errorf("comment %+v", comment)
 	}
 }
+
+// reviewersServer serves the user {me}, the users {c1d} (also as account ID 5f00cid) and {b0b}, and pull request
+// ws/repo#42 in state by author {a} with the reviewers {ann} and {b0b}.
+func reviewersServer(t *testing.T, state string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method != http.MethodGet:
+			http.Error(w, "unexpected write", http.StatusTeapot)
+		case r.URL.Path == "/2.0/user":
+			_, _ = w.Write([]byte(`{"uuid": "{me}", "nickname": "me", "display_name": "Me"}`))
+		case r.URL.Path == "/2.0/users/5f00cid" || r.URL.Path == "/2.0/users/{c1d}":
+			_, _ = w.Write([]byte(`{"uuid": "{c1d}", "nickname": "cid", "display_name": "Cid"}`))
+		case r.URL.Path == "/2.0/users/{b0b}":
+			_, _ = w.Write([]byte(`{"uuid": "{b0b}", "nickname": "bob", "display_name": "Bob"}`))
+		case r.URL.Path == "/2.0/users/{a}":
+			_, _ = w.Write([]byte(`{"uuid": "{a}", "nickname": "author", "display_name": "Author Person"}`))
+		case r.URL.Path == "/2.0/repositories/ws/repo/pullrequests/42":
+			_, _ = fmt.Fprintf(w, `{"id": 42, "state": %q, "destination": {"repository": {"full_name": "ws/repo"}},
+  "author": {"uuid": "{a}", "display_name": "Author Person"},
+  "reviewers": [{"uuid": "{ann}", "display_name": "Ann"}, {"uuid": "{b0b}", "display_name": "Bob"}]}`, state)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"type": "error", "error": {"message": "Resource not found"}}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestReviewerRequests(t *testing.T) {
+	tests := []struct {
+		name                string
+		add, remove         []string
+		want                domain.ReviewersOutcome
+		wantAdded, wantGone []string
+		wantBody            string
+	}{
+		{"add and remove", []string{"5f00cid", "@me"}, []string{"{b0b}"}, domain.OutcomeWouldUpdate, []string{"{c1d}", "{me}"}, []string{"{b0b}"},
+			`{"reviewers":[{"uuid":"{ann}"},{"uuid":"{c1d}"},{"uuid":"{me}"}]}`},
+		{"remove only", nil, []string{"{b0b}"}, domain.OutcomeWouldUpdate, nil, []string{"{b0b}"}, `{"reviewers":[{"uuid":"{ann}"}]}`},
+		{"nothing to change", []string{"{b0b}"}, []string{"{c1d}"}, domain.OutcomeUnchanged, nil, nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := reviewersServer(t, "OPEN")
+			result, err := New(server.URL+"/2.0", "secret").ReviewerRequests(context.Background(), "ws", "repo", "42", tt.add, tt.remove)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Repo != "bitbucket.org/ws/repo" || result.ID != "42" || result.Result != tt.want ||
+				!slices.Equal(userIDs(result.Added), tt.wantAdded) || !slices.Equal(userIDs(result.Removed), tt.wantGone) {
+				t.Fatalf("result %+v", result)
+			}
+			if tt.wantBody == "" {
+				if len(result.Requests) != 0 {
+					t.Errorf("requests %+v", result.Requests)
+				}
+				return
+			}
+			body, _ := json.Marshal(result.Requests[0].Body)
+			if len(result.Requests) != 1 || result.Requests[0].Method != http.MethodPut ||
+				result.Requests[0].URL != server.URL+"/2.0/repositories/ws/repo/pullrequests/42" || string(body) != tt.wantBody {
+				t.Errorf("requests %+v, body %s", result.Requests, body)
+			}
+		})
+	}
+}
+
+func TestReviewerRequestsErrors(t *testing.T) {
+	tests := []struct {
+		name, state string
+		add         []string
+		code        domain.Code
+		message     string
+	}{
+		{"unknown user", "OPEN", []string{"5f00none"}, domain.CodeNotFound, `Bitbucket user "5f00none" not found`},
+		{"name", "OPEN", []string{"Some One"}, domain.CodeUsage, `a Bitbucket user is @me, an account UUID such as {0a1b2c3d-…} or an Atlassian account ID, not "Some One"`},
+		{"author", "OPEN", []string{"{a}"}, domain.CodeUsage, "Author Person is the pull request's author and can't review it"},
+		{"merged", "MERGED", []string{"{c1d}"}, domain.CodeUsage, "pull request 42 is merged; only the reviewers of open pull requests can be changed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := reviewersServer(t, tt.state)
+			_, err := New(server.URL+"/2.0", "secret").ReviewerRequests(context.Background(), "ws", "repo", "42", tt.add, nil)
+			var domainErr *domain.Error
+			if !errors.As(err, &domainErr) || domainErr.Code != tt.code || domainErr.Message != tt.message {
+				t.Errorf("error %v", err)
+			}
+		})
+	}
+}
+
+func userIDs(users []domain.User) []string {
+	var ids []string
+	for _, u := range users {
+		ids = append(ids, u.ID)
+	}
+	return ids
+}

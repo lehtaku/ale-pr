@@ -11,11 +11,12 @@
 | `pr list` | 2 | open pull requests, optionally only where a user is a reviewer |
 | `pr approve` | 3 | approve a pull request as myself (§5.7) |
 | `pr comment` | 4 | post a comment on a pull request |
-| `pr unblock` | 5 | clear my "changes requested" status when rule B holds (§5.6) |
+| `pr reviewers` | 5 | list reviewers; add or remove requested reviewers (§5.8) |
+| `pr unblock` | 6 | clear my "changes requested" status when rule B holds (§5.6) |
 
 Platforms: Bitbucket Cloud and GitHub.
 
-Not in v1: draft comments, resolving or reopening threads, withdrawing an approval, file-level comments, GitHub team reviewers, other platforms.
+Not in v1: draft comments, resolving or reopening threads, withdrawing an approval, file-level comments, GitHub team reviewers, looking up users by name (Q4), changing default reviewers, other platforms.
 
 Out of scope: tickets and ticket trackers, a local database or sync, automated reviews, and a UI. ale-pr only reads and manages pull requests and keeps no state of its own; other tools can build on its `--json` output.
 
@@ -272,6 +273,39 @@ ApproveResult {
 - A merged or closed pull request is a usage error (exit 2). The platform's own refusals, such as GitHub's rule against approving your own pull request, come back as API errors.
 - Every result exits 0; only errors use other codes.
 
+### 5.8 `ale-pr pr reviewers <id> [--add <user>]... [--remove <user>]... [--dry-run]`
+
+Without `--add` or `--remove`, lists the pull request's reviewers and their status, mapped as in `pr show` (§4). With them, adds or removes requested reviewers on an open pull request.
+
+```
+ReviewerList {
+  repo:      string
+  id:        string
+  reviewers: [Reviewer]
+}
+
+ReviewersResult {
+  repo:     string
+  id:       string
+  result:   "updated" | "would_update" | "unchanged"
+  added:    [User]                       // users whose review is requested by this change
+  removed:  [User]                       // users taken off by this change
+  requests: [{ method, url, body }]      // filled for would_update
+}
+```
+
+- `--add` and `--remove` can be repeated, and each takes a comma-separated list. A user given to both is a usage error (exit 2), and so is `--dry-run` without either.
+- `<user>` is `@me`; on Bitbucket an account UUID (`{…}`) or an Atlassian account ID (the ID other Atlassian products, such as Jira, also use); on GitHub a login. Names aren't looked up (Q4).
+- Before planning, ale-pr looks up every user. An unknown user is `not_found` (exit 4) and nothing is sent. Adding the pull request's author is a usage error (exit 2).
+- Users who are already requested are left out of `added`, and users who aren't requested are left out of `removed`. If nothing is left to change, the result is `unchanged` and nothing is sent.
+- Requested reviewers are Bitbucket's `reviewers` list and GitHub's pending review requests. On GitHub a request ends when the reviewer submits a review, so `--add` asks someone who already reviewed for a new review, and `--remove` leaves reviews already submitted in place.
+- Bitbucket sends one `PUT {pr}` with the whole new reviewer list: the reviewers read, minus the removed, plus the added. Other fields of the pull request are left as they are. A reviewer change someone else makes between the read and the write is overwritten.
+- GitHub sends `POST {pr}/requested_reviewers` for the additions, then `DELETE {pr}/requested_reviewers` for the removals, and stops at the first failure.
+- Changing the reviewers of a merged or closed pull request is a usage error (exit 2); listing them works in any state. The platform's own refusals, such as GitHub's rule that reviewers must be collaborators, come back as API errors.
+- Every result exits 0; only errors use other codes.
+
+JSON: `ReviewerList` when listing, otherwise `ReviewersResult`. Text when listing: one line per reviewer, `NAME  STATUS`.
+
 ## 6. Exit codes and errors
 
 | Exit | Meaning | Error codes |
@@ -368,12 +402,19 @@ Bitbucket paths are relative to `https://api.bitbucket.org/2.0`, with `{pr}` = `
 | general comment | `POST {pr}/comments` | `POST /repos/{owner}/{repo}/issues/{number}/comments` |
 | approve | `POST {pr}/approve` (no body; returns my `participant`) | `POST {pr}/reviews` with `event: APPROVE` and `commit_id` |
 | clear my change request | `DELETE {pr}/request-changes` | `PUT {pr}/reviews/{review_id}/dismissals` (`message` required) |
+| requested reviewers | `GET {pr}`: `reviewers` | `GET {pr}/requested_reviewers` |
+| look up a user | `GET /users/{selected_user}`: an Atlassian account ID or a `{uuid}` | `GET /users/{login}` |
+| change reviewers | `PUT {pr}` with the whole `reviewers` list (`uuid` or `account_id` per entry) | `POST {pr}/requested_reviewers` to add, `DELETE {pr}/requested_reviewers` to remove, with `reviewers` (logins) |
 | commits since my request | `GET {pr}/activity`: `update` entries carry the source commit | my review's `commit_id` compared with the head SHA |
 
 - Bitbucket returns `reviewers` only when a single pull request is fetched. The listing returns `participants` (with `role`, `approved` and `state`) when asked for with `fields=+values.participants`, so `--unapproved` filters locally without extra requests (verified 2026-12-03). BBQL can't filter on `participants.approved`, `participants.state` or `participants.user.uuid` (HTTP 400, verified 2026-12-03).
 - On GitHub, `--unapproved` adds `reviews(author: <login>, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1)` to the search nodes and filters locally; `@me` is resolved with `GET /user`.
 - Bitbucket's OpenAPI description lists `POST {pr}/comments` under `read:pullrequest:bitbucket`, and `GET {pr}/diff` redirects to `GET /repositories/{workspace}/{repo_slug}/diff/{spec}`, which needs `read:repository:bitbucket` (checked 2026-12-07; the redirect verified live).
-- Bitbucket's activity log includes change requests, but the docs show no example of that entry; its shape is confirmed in phase 5.
+- Bitbucket's activity log includes change requests, but the docs show no example of that entry; its shape is confirmed in phase 6.
+- Bitbucket `PUT {pr}` keeps the fields its body leaves out (title and description checked) and accepts reviewers by `uuid` or `account_id`. An unknown reviewer gives HTTP 400 "Malformed reviewers list", which doesn't name it; the author gives HTTP 400 "… is the author and cannot be included as a reviewer". `GET /users/{selected_user}` returns 404 for an unknown ID. All verified 2026-12-15. `PUT {pr}` needs `read:pullrequest:bitbucket` and `write:pullrequest:bitbucket`; the OpenAPI description lists no scope for `GET /users/{selected_user}`.
+- That `reviewers` in `PUT {pr}` replaces the list, rather than adding to it, is assumed: removals depend on it, and it's confirmed in phase 5. Adding a reviewer to a pull request without reviewers was verified on 2026-12-15.
+- GitHub `POST {pr}/requested_reviewers` returns 201 and requests nobody for a login that doesn't exist, which is why ale-pr looks users up first. A non-collaborator and the author give 422. `DELETE {pr}/requested_reviewers` for a user who isn't requested returns 200 and changes nothing. All verified 2026-12-15.
+- Bitbucket display names can be a nickname rather than the person's name, and listing workspace members (`GET /workspaces/{workspace}/members`) needs `read:workspace:bitbucket` (verified 2026-12-15; Q4).
 - Bitbucket ignores the `state` parameter when `q` is given, so the state goes into `q`. `reviewers.uuid` can be filtered on; `participants.uuid` can't (HTTP 400 "does not support filtering"). Both verified 2026-11-11.
 - The pull request listing returns at most 50 per page on Bitbucket and 100 per GraphQL page on GitHub.
 - GitHub's `review-involves:` also matches pull requests where only a team I belong to was requested, and keeps them after the review. GitHub search results can lag a few seconds behind new pull requests.
@@ -386,6 +427,7 @@ Bitbucket paths are relative to `https://api.bitbucket.org/2.0`, with `{pr}` = `
 - Bitbucket `q=reviewers.uuid=…` filter (an Atlassian Community answer, confirmed against the API on 2026-11-11): <https://community.atlassian.com/forums/Bitbucket-questions/How-do-I-get-all-the-PRs-I-ve-approved-or-reviewed/qaq-p/1958970>
 - GitHub REST OpenAPI description: <https://github.com/github/rest-api-description>
 - GitHub GraphQL schema: <https://docs.github.com/public/fpt/schema.docs.graphql>
+- GitHub review requests: <https://docs.github.com/en/rest/pulls/review-requests>
 - GitHub review dismissal: <https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/dismissing-a-pull-request-review>
 - GitHub search qualifiers: <https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests>
 
@@ -396,3 +438,4 @@ Bitbucket paths are relative to `https://api.bitbucket.org/2.0`, with `{pr}` = `
 | Q1 | Hidden token prompt in `auth set` | `golang.org/x/term`, maintained by the Go team. |
 | Q2 | GitHub `pr unblock` posts a public dismissal message on the PR | Accepted. |
 | Q3 | Bitbucket's queue needs one request per repository in the workspace | Accepted; the README recommends narrow `match` patterns. |
+| Q4 | Looking up reviewers by name | Not in v1. Bitbucket display names can be nicknames, and listing workspace members needs another token scope. Callers resolve names elsewhere, for example in Jira, which uses the same Atlassian account IDs, and pass the ID. |

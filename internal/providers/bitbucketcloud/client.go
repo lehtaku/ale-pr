@@ -128,6 +128,22 @@ func (c *client) pullRequest(ctx context.Context, workspace, slug, id string) (a
 	return pr, err
 }
 
+// user returns the account with an Atlassian account ID or an account UUID.
+func (c *client) user(ctx context.Context, id string) (apiUser, error) {
+	var user apiUser
+	_, err := c.http.Do(ctx, http.MethodGet, "users/"+url.PathEscape(id), nil, &user)
+	return user, err
+}
+
+// reviewersRequest returns the request that replaces the pull request's reviewers with the accounts uuids.
+func (c *client) reviewersRequest(workspace, slug, id string, uuids []string) domain.Request {
+	reviewers := make([]map[string]string, 0, len(uuids))
+	for _, uuid := range uuids {
+		reviewers = append(reviewers, map[string]string{"uuid": uuid})
+	}
+	return c.http.NewRequest(http.MethodPut, pullRequestPath(workspace, slug, id), map[string]any{"reviewers": reviewers})
+}
+
 // approveRequests returns the requests that approve a pull request, after removing the user's change request when
 // removeChangeRequest is set.
 func (c *client) approveRequests(workspace, slug, id string, removeChangeRequest bool) []domain.Request {

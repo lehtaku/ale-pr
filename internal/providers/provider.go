@@ -22,6 +22,10 @@ type PrProvider interface {
 	// ApprovalRequests plans approving open pull request id of owner/repo as the token's user: would_approve with the
 	// requests to send, or already_approved with none. It sends nothing.
 	ApprovalRequests(ctx context.Context, owner, repo, id string) (domain.ApproveResult, error)
+	// ReviewerRequests plans requesting reviews from add and withdrawing those of remove on open pull request id of
+	// owner/repo. Users are "@me" or platform user IDs; it looks each one up and sends nothing. Users already
+	// requested are left out of the additions and users not requested out of the removals.
+	ReviewerRequests(ctx context.Context, owner, repo, id string, add, remove []string) (domain.ReviewersResult, error)
 	// Send sends requests that a planning method returned, in order.
 	Send(ctx context.Context, requests []domain.Request) error
 	// CommentRequest plans posting comment on pull request id of owner/repo. It checks that the pull request exists,

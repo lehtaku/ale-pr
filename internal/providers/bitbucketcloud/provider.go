@@ -10,7 +10,10 @@ import (
 	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
-var accountUUID = regexp.MustCompile(`^\{[0-9A-Fa-f-]+\}$`)
+var (
+	accountUUID = regexp.MustCompile(`^\{[0-9A-Fa-f-]+\}$`)
+	accountID   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z:-]*$`)
+)
 
 // maxParallel caps the repository listings PullRequestsIn runs at once.
 const maxParallel = 8
@@ -141,6 +144,77 @@ func (p *Provider) ApprovalRequests(ctx context.Context, workspace, slug, id str
 	result.Result = domain.OutcomeWouldApprove
 	result.Requests = p.client.approveRequests(workspace, slug, id, status == domain.ReviewChangesRequested)
 	return result, nil
+}
+
+// ReviewerRequests plans requesting reviews from add and taking remove off the reviewers of pull request id of
+// workspace/slug: one PUT with the whole new reviewer list, or nothing when no reviewer changes.
+func (p *Provider) ReviewerRequests(ctx context.Context, workspace, slug, id string, add, remove []string) (domain.ReviewersResult, error) {
+	pr, err := p.client.pullRequest(ctx, workspace, slug, id)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	if state := mapState(pr.State); state != domain.PullRequestOpen {
+		return domain.ReviewersResult{}, domain.Errorf(domain.CodeUsage, "pull request %s is %s; only the reviewers of open pull requests can be changed", id, state)
+	}
+	addUsers, err := p.users(ctx, add)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	removeUsers, err := p.users(ctx, remove)
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+	current := make([]domain.User, 0, len(pr.Reviewers))
+	for _, r := range pr.Reviewers {
+		current = append(current, mapUser(r))
+	}
+	added, removed, err := domain.ReviewerChange(current, addUsers, removeUsers, mapUser(pr.Author))
+	if err != nil {
+		return domain.ReviewersResult{}, err
+	}
+
+	result := domain.ReviewersResult{Repo: host + "/" + pr.Destination.Repository.FullName, ID: strconv.Itoa(pr.ID),
+		Result: domain.OutcomeUnchanged, Added: added, Removed: removed, Requests: []domain.Request{}}
+	if len(added) == 0 && len(removed) == 0 {
+		return result, nil
+	}
+	var uuids []string
+	for _, u := range current {
+		if !slices.ContainsFunc(removed, func(r domain.User) bool { return r.ID == u.ID }) {
+			uuids = append(uuids, u.ID)
+		}
+	}
+	for _, u := range added {
+		uuids = append(uuids, u.ID)
+	}
+	result.Result = domain.OutcomeWouldUpdate
+	result.Requests = []domain.Request{p.client.reviewersRequest(workspace, slug, id, uuids)}
+	return result, nil
+}
+
+// users looks up each user: "@me" is the token's user, anything else an account UUID or an Atlassian account ID.
+func (p *Provider) users(ctx context.Context, ids []string) ([]domain.User, error) {
+	users := make([]domain.User, 0, len(ids))
+	for _, id := range ids {
+		var user apiUser
+		var err error
+		switch {
+		case id == "@me":
+			user, err = p.client.currentUser(ctx)
+		case accountUUID.MatchString(id) || accountID.MatchString(id):
+			user, err = p.client.user(ctx, id)
+			if domain.HasCode(err, domain.CodeNotFound) {
+				return nil, domain.Errorf(domain.CodeNotFound, "Bitbucket user %q not found", id)
+			}
+		default:
+			return nil, domain.Errorf(domain.CodeUsage, "a Bitbucket user is @me, an account UUID such as {0a1b2c3d-…} or an Atlassian account ID, not %q", id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, mapUser(user))
+	}
+	return users, nil
 }
 
 // Send sends requests in order.
