@@ -100,6 +100,19 @@ type apiComment struct {
 	Links apiLinks `json:"links"`
 }
 
+// apiActivity is an entry of a pull request's activity log. Update entries record the source commit at each change of
+// the pull request, including its creation; entries of other kinds leave both fields nil.
+type apiActivity struct {
+	Update *struct {
+		Date   time.Time   `json:"date"`
+		Source apiEndpoint `json:"source"`
+	} `json:"update"`
+	ChangesRequested *struct {
+		Date time.Time `json:"date"`
+		User apiUser   `json:"user"`
+	} `json:"changes_requested"`
+}
+
 func newClient(baseURL, token string) *client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
@@ -152,6 +165,28 @@ func (c *client) approveRequests(workspace, slug, id string, removeChangeRequest
 		requests = append(requests, c.http.NewRequest(http.MethodDelete, pullRequestPath(workspace, slug, id)+"/request-changes", nil))
 	}
 	return append(requests, c.http.NewRequest(http.MethodPost, pullRequestPath(workspace, slug, id)+"/approve", nil))
+}
+
+// removeChangeRequestRequest returns the request that removes the user's change request.
+func (c *client) removeChangeRequestRequest(workspace, slug, id string) domain.Request {
+	return c.http.NewRequest(http.MethodDelete, pullRequestPath(workspace, slug, id)+"/request-changes", nil)
+}
+
+// activity returns the pull request's activity log. Its entries aren't strictly ordered by date.
+func (c *client) activity(ctx context.Context, workspace, slug, id string) ([]apiActivity, error) {
+	var entries []apiActivity
+	err := transport.Pages(pullRequestPath(workspace, slug, id)+"/activity", func(path string) (string, error) {
+		var page struct {
+			Values []apiActivity `json:"values"`
+			Next   string        `json:"next"`
+		}
+		if _, err := c.http.Do(ctx, http.MethodGet, path, nil, &page); err != nil {
+			return "", err
+		}
+		entries = append(entries, page.Values...)
+		return page.Next, nil
+	})
+	return entries, err
 }
 
 // diff returns the pull request's diff in git format. Bitbucket redirects to the repository diff of the pull

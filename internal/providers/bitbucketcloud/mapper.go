@@ -3,6 +3,8 @@ package bitbucketcloud
 import (
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/lehtaku/ale-pr/internal/domain"
 )
@@ -145,15 +147,42 @@ func mapThreads(comments []apiComment) []domain.Thread {
 func newThread(top apiComment) domain.Thread {
 	thread := domain.Thread{ID: strconv.FormatInt(top.ID, 10), Kind: domain.ThreadGeneral, Comments: []domain.Comment{}}
 	resolved := top.Resolution != nil
+	thread.Resolved = &resolved
 	if top.Inline != nil {
 		thread.Kind = domain.ThreadInline
-		thread.Resolved = &resolved
 		thread.Location = mapLocation(*top.Inline)
-	} else if resolved {
-		// Whether general threads can be resolved is unconfirmed, so they report null unless they are.
-		thread.Resolved = &resolved
 	}
 	return thread
+}
+
+// commitsAfterRequest finds the latest change request of the account uuid in the activity log, and reports when it
+// was made and whether head differs from the source commit of the latest update entry at or before it. Without such a
+// change request it reports nil and false; without such an update entry, false.
+func commitsAfterRequest(activity []apiActivity, uuid, head string) (*string, bool) {
+	var requested time.Time
+	for _, a := range activity {
+		if r := a.ChangesRequested; r != nil && r.User.UUID == uuid && r.Date.After(requested) {
+			requested = r.Date
+		}
+	}
+	if requested.IsZero() {
+		return nil, false
+	}
+	requestedAt := domain.FormatTime(requested)
+
+	var base string
+	var baseDate time.Time
+	for _, a := range activity {
+		if u := a.Update; u != nil && !u.Date.After(requested) && !u.Date.Before(baseDate) {
+			base, baseDate = u.Source.Commit.Hash, u.Date
+		}
+	}
+	return &requestedAt, base != "" && !sameCommit(base, head)
+}
+
+// sameCommit compares commit hashes that may be abbreviated.
+func sameCommit(a, b string) bool {
+	return a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
 }
 
 // mapLocation prefers the new side; a comment on a removed line has only old-side numbers.

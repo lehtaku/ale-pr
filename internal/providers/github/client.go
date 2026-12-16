@@ -66,6 +66,7 @@ type apiReview struct {
 	State       string         `json:"state"` // APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING
 	HTMLURL     string         `json:"html_url"`
 	SubmittedAt *time.Time     `json:"submitted_at"`
+	CommitID    string         `json:"commit_id"` // the head commit the review was made on
 }
 
 // apiIssueComment is a comment in the pull request's conversation.
@@ -263,6 +264,15 @@ func (c *client) reviews(ctx context.Context, owner, repo string, number int) ([
 func (c *client) approveRequest(owner, repo string, number int, headSHA string) domain.Request {
 	return c.http.NewRequest(http.MethodPost, fmt.Sprintf("%s/pulls/%d/reviews", repoPath(owner, repo), number),
 		map[string]string{"event": "APPROVE", "commit_id": headSHA})
+}
+
+// dismissMessage is posted on the pull request when pr unblock dismisses a review.
+const dismissMessage = "Unblocked by ale-pr: my review threads are resolved and new commits were pushed"
+
+// dismissRequest returns the request that dismisses review reviewID.
+func (c *client) dismissRequest(owner, repo string, number int, reviewID int64) domain.Request {
+	return c.http.NewRequest(http.MethodPut, fmt.Sprintf("%s/pulls/%d/reviews/%d/dismissals", repoPath(owner, repo), number, reviewID),
+		map[string]string{"message": dismissMessage})
 }
 
 // user returns the user with login.

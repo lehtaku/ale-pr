@@ -157,6 +157,50 @@ type ReviewersResult struct {
 	Requests []Request        `json:"requests"`
 }
 
+// UnblockOutcome is what pr unblock did.
+type UnblockOutcome string
+
+const (
+	OutcomeUnblocked        UnblockOutcome = "unblocked"
+	OutcomeWouldUnblock     UnblockOutcome = "would_unblock"
+	OutcomeConditionsNotMet UnblockOutcome = "conditions_not_met"
+	OutcomeNotBlocked       UnblockOutcome = "not_blocked"
+)
+
+// ThreadsCondition is rule B's first condition: every resolvable thread I started is resolved.
+type ThreadsCondition struct {
+	Met                 bool     `json:"met"`
+	UnresolvedThreadIDs []string `json:"unresolved_thread_ids"`
+}
+
+// CommitsCondition is rule B's second condition: the author pushed since my latest change request, made at
+// RequestedAt (nil when the platform doesn't report it).
+type CommitsCondition struct {
+	Met         bool    `json:"met"`
+	RequestedAt *string `json:"requested_at"`
+}
+
+// UnblockConditions are the conditions of rule B (spec §5.6).
+type UnblockConditions struct {
+	ThreadsResolved     ThreadsCondition `json:"threads_resolved"`
+	CommitsAfterRequest CommitsCondition `json:"commits_after_request"`
+}
+
+// Met reports whether both conditions hold.
+func (c UnblockConditions) Met() bool {
+	return c.ThreadsResolved.Met && c.CommitsAfterRequest.Met
+}
+
+// UnblockResult is the result of pr unblock. Conditions is nil for not_blocked; Requests is filled only for
+// would_unblock.
+type UnblockResult struct {
+	Repo       string             `json:"repo"`
+	ID         string             `json:"id"`
+	Result     UnblockOutcome     `json:"result"`
+	Conditions *UnblockConditions `json:"conditions"`
+	Requests   []Request          `json:"requests"`
+}
+
 // FormatTime formats t as a UTC RFC 3339 timestamp with second precision.
 func FormatTime(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(time.RFC3339)

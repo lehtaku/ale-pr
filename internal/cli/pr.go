@@ -19,7 +19,7 @@ import (
 func newPRCommand(flags *globalFlags) *cobra.Command {
 	pr := &cobra.Command{Use: "pr", Short: "Work with pull requests"}
 	pr.AddCommand(newPRApproveCommand(flags), newPRCommentCommand(flags), newPRListCommand(flags), newPRReviewersCommand(flags),
-		newPRShowCommand(flags))
+		newPRShowCommand(flags), newPRUnblockCommand(flags))
 	return pr
 }
 
@@ -136,6 +136,35 @@ func newPRApproveCommand(flags *globalFlags) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), result)
 			}
 			return writeApproveResult(cmd.OutOrStdout(), result)
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the requests that would be sent and send nothing")
+	return cmd
+}
+
+func newPRUnblockCommand(flags *globalFlags) *cobra.Command {
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   "unblock <id>",
+		Short: "Clear your change request once your threads are resolved and new commits were pushed",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			repo, err := currentRepo(flags)
+			if err != nil {
+				return err
+			}
+			result, err := services.UnblockPullRequest(cmd.Context(), cfg, flags.profile, repo, args[0], dryRun)
+			if err != nil {
+				return err
+			}
+			if flags.json {
+				return writeJSON(cmd.OutOrStdout(), result)
+			}
+			return writeUnblockResult(cmd.OutOrStdout(), result)
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the requests that would be sent and send nothing")
@@ -310,6 +339,34 @@ func writeApproveResult(w io.Writer, result domain.ApproveResult) error {
 		return writeRequests(w, fmt.Sprintf("Would approve %s by sending:", target), result.Requests)
 	}
 	_, err := fmt.Fprintf(w, "Approved %s.\n", target)
+	return err
+}
+
+func writeUnblockResult(w io.Writer, result domain.UnblockResult) error {
+	target := result.Repo + "#" + result.ID
+	switch result.Result {
+	case domain.OutcomeNotBlocked:
+		_, err := fmt.Fprintf(w, "You haven't requested changes on %s; nothing sent.\n", target)
+		return err
+	case domain.OutcomeWouldUnblock:
+		return writeRequests(w, fmt.Sprintf("Would unblock %s by sending:", target), result.Requests)
+	case domain.OutcomeConditionsNotMet:
+		var b strings.Builder
+		fmt.Fprintf(&b, "Not unblocking %s; nothing sent:\n", target)
+		if threads := result.Conditions.ThreadsResolved; !threads.Met {
+			fmt.Fprintf(&b, "  unresolved threads you started: %s\n", strings.Join(threads.UnresolvedThreadIDs, ", "))
+		}
+		if commits := result.Conditions.CommitsAfterRequest; !commits.Met {
+			since := "your change request"
+			if commits.RequestedAt != nil {
+				since += " (" + *commits.RequestedAt + ")"
+			}
+			fmt.Fprintf(&b, "  no commits pushed since %s\n", since)
+		}
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	_, err := fmt.Fprintf(w, "Unblocked %s.\n", target)
 	return err
 }
 

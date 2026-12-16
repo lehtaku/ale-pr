@@ -155,6 +155,17 @@ func reviewStatusOf(reviews []apiReview, userID int64) domain.ReviewStatus {
 	return status
 }
 
+// latestChangeRequest returns the user's latest changes-requested review; the zero review if there is none.
+func latestChangeRequest(reviews []apiReview, userID int64) apiReview {
+	var latest apiReview
+	for _, r := range reviews {
+		if r.User != nil && r.User.ID == userID && r.State == "CHANGES_REQUESTED" {
+			latest = r
+		}
+	}
+	return latest
+}
+
 // latestReviewStatus maps the search result's latest review, as mapReviewers does; no review is none.
 func latestReviewStatus(pr apiSearchPullRequest) domain.ReviewStatus {
 	if len(pr.Reviews.Nodes) == 0 {

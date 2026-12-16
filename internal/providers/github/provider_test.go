@@ -759,3 +759,98 @@ func TestReviewerRequestsErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestUnblockRequests(t *testing.T) {
+	const blocked = `[{"id": 1, "user": {"id": 7}, "state": "CHANGES_REQUESTED", "commit_id": "sha1", "submitted_at": "2026-12-01T10:00:00Z"},
+  {"id": 2, "user": {"id": 7}, "state": "CHANGES_REQUESTED", "commit_id": "%s", "submitted_at": "2026-12-02T10:00:00.5Z"},
+  {"id": 3, "user": {"id": 7}, "state": "COMMENTED", "commit_id": "sha5", "submitted_at": "2026-12-03T10:00:00Z"}]`
+	tests := []struct {
+		name, reviews  string
+		myThreadDone   bool
+		want           domain.UnblockOutcome
+		wantUnresolved []string
+		wantPushed     bool
+	}{
+		{"not blocked", `[{"id": 1, "user": {"id": 7}, "state": "CHANGES_REQUESTED"}, {"id": 2, "user": {"id": 7}, "state": "DISMISSED"}]`,
+			true, domain.OutcomeNotBlocked, nil, false},
+		{"met", fmt.Sprintf(blocked, "sha2"), true, domain.OutcomeWouldUnblock, []string{}, true},
+		{"thread unresolved", fmt.Sprintf(blocked, "sha2"), false, domain.OutcomeConditionsNotMet, []string{"400"}, true},
+		{"nothing pushed", fmt.Sprintf(blocked, "sha5"), true, domain.OutcomeConditionsNotMet, []string{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := githubUnblockServer(t, "open", tt.reviews, tt.myThreadDone)
+			result, err := New(server.URL, "secret").UnblockRequests(context.Background(), "o", "r", "5")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Repo != "github.com/o/r" || result.ID != "5" || result.Result != tt.want {
+				t.Fatalf("result %+v", result)
+			}
+			if tt.want == domain.OutcomeNotBlocked {
+				if result.Conditions != nil || len(result.Requests) != 0 {
+					t.Errorf("result %+v", result)
+				}
+				return
+			}
+			c := result.Conditions
+			if !slices.Equal(c.ThreadsResolved.UnresolvedThreadIDs, tt.wantUnresolved) || c.CommitsAfterRequest.Met != tt.wantPushed ||
+				c.CommitsAfterRequest.RequestedAt == nil || *c.CommitsAfterRequest.RequestedAt != "2026-12-02T10:00:00Z" {
+				t.Errorf("conditions %+v", c)
+			}
+			if tt.want != domain.OutcomeWouldUnblock {
+				if len(result.Requests) != 0 {
+					t.Errorf("requests %+v", result.Requests)
+				}
+				return
+			}
+			body, _ := json.Marshal(result.Requests[0].Body)
+			if len(result.Requests) != 1 || result.Requests[0].Method != http.MethodPut ||
+				result.Requests[0].URL != server.URL+"/repos/o/r/pulls/5/reviews/2/dismissals" ||
+				string(body) != `{"message":"Unblocked by ale-pr: my review threads are resolved and new commits were pushed"}` {
+				t.Errorf("requests %+v, body %s", result.Requests, body)
+			}
+		})
+	}
+}
+
+func TestUnblockRequestsRejectsClosed(t *testing.T) {
+	server := githubUnblockServer(t, "closed", `[]`, true)
+	_, err := New(server.URL, "secret").UnblockRequests(context.Background(), "o", "r", "5")
+	var domainErr *domain.Error
+	if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeUsage || !strings.Contains(domainErr.Message, "only open pull requests can be unblocked") {
+		t.Errorf("error %v", err)
+	}
+}
+
+// githubUnblockServer serves the user 7, pull request o/r#5 in state at head sha5 with reviews, and two review threads:
+// thread 400 started by user 7 (resolved when myThreadDone) and an unresolved thread 410 started by user 2.
+func githubUnblockServer(t *testing.T, state, reviews string, myThreadDone bool) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/user":
+			_, _ = w.Write([]byte(`{"id": 7, "login": "me"}`))
+		case r.URL.Path == "/repos/o/r/pulls/5":
+			_, _ = fmt.Fprintf(w, `{"number": 5, "html_url": "https://github.com/o/r/pull/5", "state": %q,
+  "head": {"ref": "feature", "sha": "sha5"}, "base": {"ref": "main", "repo": {"full_name": "o/r"}}}`, state)
+		case r.URL.Path == "/repos/o/r/pulls/5/reviews":
+			_, _ = w.Write([]byte(reviews))
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			_, _ = fmt.Fprintf(w, `{"data": {"repository": {"pullRequest": {"reviewThreads": {
+  "pageInfo": {"hasNextPage": false},
+  "nodes": [
+    {"id": "PRRT_a", "isResolved": %v, "path": "a.go", "line": 3, "diffSide": "RIGHT", "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [
+      {"fullDatabaseId": "400", "state": "SUBMITTED", "author": {"login": "me", "databaseId": 7}, "createdAt": "2026-12-02T09:00:00Z"},
+      {"fullDatabaseId": "401", "state": "SUBMITTED", "author": {"login": "ann", "databaseId": 2}, "createdAt": "2026-12-02T11:00:00Z"}]}},
+    {"id": "PRRT_b", "isResolved": false, "path": "a.go", "line": 5, "diffSide": "RIGHT", "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [
+      {"fullDatabaseId": "410", "state": "SUBMITTED", "author": {"login": "ann", "databaseId": 2}, "createdAt": "2026-12-02T09:30:00Z"}]}}
+  ]
+}}}}}`, myThreadDone)
+		default:
+			http.Error(w, "unexpected request", http.StatusTeapot)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}

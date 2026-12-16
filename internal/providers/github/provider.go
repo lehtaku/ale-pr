@@ -93,6 +93,57 @@ func (p *Provider) ApprovalRequests(ctx context.Context, owner, repo, id string)
 	return result, nil
 }
 
+// UnblockRequests plans dismissing the token's user's latest changes-requested review on pull request id of
+// owner/repo when rule B holds. The author has pushed when the head commit differs from the one the review was made on.
+// Only review threads can be resolved, so conversation comments and review summaries aren't read.
+func (p *Provider) UnblockRequests(ctx context.Context, owner, repo, id string) (domain.UnblockResult, error) {
+	number, err := strconv.Atoi(id)
+	if err != nil {
+		return domain.UnblockResult{}, domain.Errorf(domain.CodeUsage, "%q is not a pull request number", id)
+	}
+	me, err := p.client.currentUser(ctx)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	pr, err := p.client.pullRequest(ctx, owner, repo, number)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	if state := mapState(pr.State, pr.Merged); state != domain.PullRequestOpen {
+		return domain.UnblockResult{}, domain.Errorf(domain.CodeUsage, "pull request %s is %s; only open pull requests can be unblocked", id, state)
+	}
+	reviews, err := p.client.reviews(ctx, owner, repo, number)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	result := domain.UnblockResult{Repo: webHost(pr.HTMLURL) + "/" + pr.Base.Repo.FullName, ID: strconv.Itoa(pr.Number),
+		Result: domain.OutcomeNotBlocked, Requests: []domain.Request{}}
+	if reviewStatusOf(reviews, me.ID) != domain.ReviewChangesRequested {
+		return result, nil
+	}
+	threads, err := p.client.reviewThreads(ctx, owner, repo, number)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+
+	review := latestChangeRequest(reviews, me.ID)
+	var requestedAt *string
+	if review.SubmittedAt != nil {
+		at := domain.FormatTime(*review.SubmittedAt)
+		requestedAt = &at
+	}
+	pushed := review.CommitID != "" && review.CommitID != pr.Head.SHA
+	conditions := domain.CheckUnblock(mapThreads(nil, nil, threads), strconv.FormatInt(me.ID, 10), requestedAt, pushed)
+	result.Conditions = &conditions
+	if !conditions.Met() {
+		result.Result = domain.OutcomeConditionsNotMet
+		return result, nil
+	}
+	result.Result = domain.OutcomeWouldUnblock
+	result.Requests = []domain.Request{p.client.dismissRequest(owner, repo, number, review.ID)}
+	return result, nil
+}
+
 // ReviewerRequests plans requesting reviews from add and withdrawing the review requests of remove on pull request
 // id of owner/repo: a POST for the additions, then a DELETE for the removals, or nothing when no request changes.
 func (p *Provider) ReviewerRequests(ctx context.Context, owner, repo, id string, add, remove []string) (domain.ReviewersResult, error) {

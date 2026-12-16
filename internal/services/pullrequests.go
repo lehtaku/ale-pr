@@ -50,6 +50,30 @@ func ApprovePullRequest(ctx context.Context, cfg *config.Config, profileName, re
 	return result, nil
 }
 
+// UnblockPullRequest clears the token's user's change request on pull request id of repo (host/owner/repo) when rule B
+// holds; with dryRun it only reports the requests it would send.
+func UnblockPullRequest(ctx context.Context, cfg *config.Config, profileName, repo, id string, dryRun bool) (domain.UnblockResult, error) {
+	number, err := pullRequestNumber(id)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	provider, err := providerFor(cfg, profileName, repo)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	segments := strings.Split(repo, "/")
+	result, err := provider.UnblockRequests(ctx, segments[1], segments[2], number)
+	if err != nil || result.Result != domain.OutcomeWouldUnblock || dryRun {
+		return result, err
+	}
+	if err := provider.Send(ctx, result.Requests); err != nil {
+		return domain.UnblockResult{}, err
+	}
+	result.Result = domain.OutcomeUnblocked
+	result.Requests = []domain.Request{}
+	return result, nil
+}
+
 // ReviewerList is the result of ListReviewers.
 type ReviewerList struct {
 	Repo      string            `json:"repo"`

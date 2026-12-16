@@ -134,7 +134,7 @@ func TestPullRequest(t *testing.T) {
 	if c := first.Comments[0]; c.Body != "Rename this." || c.URL == nil || c.CreatedAt != "2026-10-31T10:00:00Z" || c.UpdatedAt != "2026-10-31T10:30:00Z" {
 		t.Errorf("first comment %+v", c)
 	}
-	if general.ID != "2" || general.Kind != domain.ThreadGeneral || general.Resolved != nil || general.Location != nil ||
+	if general.ID != "2" || general.Kind != domain.ThreadGeneral || general.Resolved == nil || *general.Resolved || general.Location != nil ||
 		commentIDs(general) != "2" || general.Comments[0].URL != nil {
 		t.Errorf("general thread %+v", general)
 	}
@@ -607,4 +607,132 @@ func userIDs(users []domain.User) []string {
 		ids = append(ids, u.ID)
 	}
 	return ids
+}
+
+func TestUnblockRequests(t *testing.T) {
+	const changesRequested = `{"user": {"uuid": "{me}"}, "role": "REVIEWER", "approved": false, "state": "changes_requested"}`
+	const myThread = `{"id": 1, "inline": {"path": "a.go", "to": 3}, "content": {"raw": "Fix."}, "user": {"uuid": "{me}"}%s},
+  {"id": 2, "parent": {"id": 1}, "content": {"raw": "Done."}, "user": {"uuid": "{a}"}},
+  {"id": 3, "content": {"raw": "General."}, "user": {"uuid": "{a}"}}`
+	const resolved = `, "resolution": {"type": "comment_resolution"}`
+	tests := []struct {
+		name, participant, head, comments string
+		want                              domain.UnblockOutcome
+		wantUnresolved                    []string
+		wantPushed                        bool
+	}{
+		{"not blocked", "", "new000000000", "", domain.OutcomeNotBlocked, nil, false},
+		{"met", changesRequested, "new000000000", fmt.Sprintf(myThread, resolved), domain.OutcomeWouldUnblock, []string{}, true},
+		{"thread unresolved", changesRequested, "new000000000", fmt.Sprintf(myThread, ""), domain.OutcomeConditionsNotMet, []string{"1"}, true},
+		{"nothing pushed", changesRequested, "old000000000", fmt.Sprintf(myThread, resolved), domain.OutcomeConditionsNotMet, []string{}, false},
+		{"full hash", changesRequested, "old000000000ffff", "", domain.OutcomeConditionsNotMet, []string{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := unblockServer(t, "OPEN", tt.participant, tt.head, tt.comments)
+			result, err := New(server.URL+"/2.0", "secret").UnblockRequests(context.Background(), "ws", "repo", "42")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Repo != "bitbucket.org/ws/repo" || result.ID != "42" || result.Result != tt.want {
+				t.Fatalf("result %+v", result)
+			}
+			if tt.want == domain.OutcomeNotBlocked {
+				if result.Conditions != nil || len(result.Requests) != 0 {
+					t.Errorf("result %+v", result)
+				}
+				return
+			}
+			c := result.Conditions
+			if !slices.Equal(c.ThreadsResolved.UnresolvedThreadIDs, tt.wantUnresolved) || c.CommitsAfterRequest.Met != tt.wantPushed ||
+				c.CommitsAfterRequest.RequestedAt == nil || *c.CommitsAfterRequest.RequestedAt != "2026-12-16T10:14:56Z" {
+				t.Errorf("conditions %+v", c)
+			}
+			var got []string
+			for _, r := range result.Requests {
+				got = append(got, r.Method+" "+strings.TrimPrefix(r.URL, server.URL+"/2.0/repositories/ws/repo/pullrequests/42"))
+			}
+			if want := map[bool][]string{true: {"DELETE /request-changes"}}[tt.want == domain.OutcomeWouldUnblock]; !slices.Equal(got, want) {
+				t.Errorf("requests %v", got)
+			}
+		})
+	}
+}
+
+func TestUnblockRequestsRejectsMerged(t *testing.T) {
+	server := unblockServer(t, "MERGED", "", "new000000000", "")
+	_, err := New(server.URL+"/2.0", "secret").UnblockRequests(context.Background(), "ws", "repo", "42")
+	var domainErr *domain.Error
+	if !errors.As(err, &domainErr) || domainErr.Code != domain.CodeUsage || !strings.Contains(domainErr.Message, "only open pull requests can be unblocked") {
+		t.Errorf("error %v", err)
+	}
+}
+
+func TestCommitsAfterRequest(t *testing.T) {
+	var activity []apiActivity
+	if err := json.Unmarshal([]byte(`[
+  {"changes_requested": {"date": "2026-12-10T10:00:00+00:00", "user": {"uuid": "{me}"}}},
+  {"update": {"date": "2026-12-12T10:00:00+00:00", "source": {"commit": {"hash": "bbb"}}}},
+  {"comment": {"id": 1}},
+  {"update": {"date": "2026-12-01T10:00:00+00:00", "source": {"commit": {"hash": "aaa"}}}},
+  {"changes_requested": {"date": "2026-12-13T10:00:00+00:00", "user": {"uuid": "{other}"}}}
+]`), &activity); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, uuid, head string
+		entries          []apiActivity
+		wantAt           string // "" for nil
+		wantPushed       bool
+	}{
+		{"pushed", "{me}", "bbb", activity, "2026-12-10T10:00:00Z", true},
+		{"same head", "{me}", "aaa", activity, "2026-12-10T10:00:00Z", false},
+		{"no change request", "{nobody}", "bbb", activity, "", false},
+		{"no update entry", "{me}", "bbb", activity[:1], "2026-12-10T10:00:00Z", false},
+	}
+	for _, tt := range tests {
+		at, pushed := commitsAfterRequest(tt.entries, tt.uuid, tt.head)
+		gotAt := ""
+		if at != nil {
+			gotAt = *at
+		}
+		if gotAt != tt.wantAt || pushed != tt.wantPushed {
+			t.Errorf("%s: requested at %q, pushed %v", tt.name, gotAt, pushed)
+		}
+	}
+}
+
+// unblockServer serves the user {me}, pull request ws/repo#42 in state at head with an optional participant, an
+// activity log in two pages where {me} requested changes at head old000000000, and comments.
+func unblockServer(t *testing.T, state, participant, head, comments string) *httptest.Server {
+	t.Helper()
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prPath = "/2.0/repositories/ws/repo/pullrequests/42"
+		switch {
+		case r.Method != http.MethodGet:
+			http.Error(w, "unexpected write", http.StatusTeapot)
+		case r.URL.Path == "/2.0/user":
+			_, _ = w.Write([]byte(`{"uuid": "{me}", "nickname": "me", "display_name": "Me"}`))
+		case r.URL.Path == prPath:
+			_, _ = fmt.Fprintf(w, `{"id": 42, "state": %q, "source": {"commit": {"hash": %q}},
+  "destination": {"repository": {"full_name": "ws/repo"}}, "participants": [%s]}`, state, head, participant)
+		case r.URL.Path == prPath+"/activity" && r.URL.Query().Get("page") == "2":
+			_, _ = w.Write([]byte(`{"values": [
+  {"update": {"date": "2026-12-15T12:00:00+00:00", "source": {"commit": {"hash": "old000000000"}}}},
+  {"update": {"date": "2026-12-08T10:32:42+00:00", "source": {"commit": {"hash": "first0000000"}}}}
+]}`))
+		case r.URL.Path == prPath+"/activity":
+			_, _ = fmt.Fprintf(w, `{"next": %q, "values": [
+  {"update": {"date": "2026-12-16T11:00:00+00:00", "source": {"commit": {"hash": "new000000000"}}}},
+  {"changes_requested": {"date": "2026-12-16T10:14:56.373265+00:00", "user": {"uuid": "{me}"}}}
+]}`, server.URL+prPath+"/activity?page=2")
+		case r.URL.Path == prPath+"/comments":
+			_, _ = fmt.Fprintf(w, `{"values": [%s]}`, comments)
+		default:
+			http.Error(w, "unexpected request", http.StatusTeapot)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
 }

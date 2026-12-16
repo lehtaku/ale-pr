@@ -143,7 +143,7 @@ ErrorItem {                     // a failure inside an otherwise successful resu
 
 Mapping notes:
 - **Reviewers:** requested reviewers plus anyone who approved or requested changes. On GitHub, a user's latest approving, changes-requested or dismissed review sets the status (dismissed → `none`); requested teams aren't listed.
-- **Threads:** deleted comments are left out. On GitHub, review summaries (the text submitted with a review) and conversation comments are `general` threads with `resolved: null`.
+- **Threads:** deleted comments are left out. On Bitbucket every thread can be resolved, general ones included. On GitHub, review summaries (the text submitted with a review) and conversation comments are `general` threads with `resolved: null`.
 - **State:** Bitbucket `DECLINED` and `SUPERSEDED` are `closed`.
 
 ## 5. Commands
@@ -251,6 +251,9 @@ UnblockResult {
 
 - `not_blocked`: my status isn't `changes_requested`, so there's nothing to clear.
 - `would_unblock`: a dry run where the conditions hold.
+- A thread I started is one whose first comment is mine. The threads the platform can resolve are those `pr show` reports with a non-null `resolved` (§4): every thread on Bitbucket, review threads on GitHub.
+- New commits: the head commit differs from the one at my latest change request, so a force push counts too. Bitbucket takes that commit from the activity log: the source commit of the latest `update` entry at or before my change request. GitHub takes it from my latest changes-requested review (`commit_id`). `requested_at` is when that change request was made.
+- A merged or closed pull request is a usage error (exit 2).
 - Every result exits 0; only errors use other codes.
 - Bitbucket removes my change request. GitHub dismisses my changes-requested review with the message "Unblocked by ale-pr: my review threads are resolved and new commits were pushed" (Q2). Dismissing needs write access, and protected branches can restrict it; a refusal exits 3.
 
@@ -381,7 +384,7 @@ Checked on 2026-10-31 against the Bitbucket Cloud OpenAPI spec, the GitHub REST 
 | Capability | Bitbucket Cloud | GitHub |
 |---|---|---|
 | `inline_comments` | yes | yes |
-| `resolvable_threads` | yes: comment `resolution`, resolve endpoint | yes: GraphQL `isResolved` |
+| `resolvable_threads` | yes: comment `resolution`, resolve endpoint; general comments too | yes: GraphQL `isResolved` |
 | `request_changes` (clear my request) | yes: remove change request | yes: dismiss my review; needs write access, and protected branches can restrict it |
 | `draft_comments` | not in v1: comments have a `pending` flag, but no documented publish endpoint | not in v1: pending reviews |
 
@@ -405,12 +408,12 @@ Bitbucket paths are relative to `https://api.bitbucket.org/2.0`, with `{pr}` = `
 | requested reviewers | `GET {pr}`: `reviewers` | `GET {pr}/requested_reviewers` |
 | look up a user | `GET /users/{selected_user}`: an Atlassian account ID or a `{uuid}` | `GET /users/{login}` |
 | change reviewers | `PUT {pr}` with the whole `reviewers` list (`uuid` or `account_id` per entry) | `POST {pr}/requested_reviewers` to add, `DELETE {pr}/requested_reviewers` to remove, with `reviewers` (logins) |
-| commits since my request | `GET {pr}/activity`: `update` entries carry the source commit | my review's `commit_id` compared with the head SHA |
+| commits since my request | `GET {pr}/activity`: `changes_requested` and `update` entries | my review's `commit_id` compared with the head SHA |
 
 - Bitbucket returns `reviewers` only when a single pull request is fetched. The listing returns `participants` (with `role`, `approved` and `state`) when asked for with `fields=+values.participants`, so `--unapproved` filters locally without extra requests (verified 2026-12-03). BBQL can't filter on `participants.approved`, `participants.state` or `participants.user.uuid` (HTTP 400, verified 2026-12-03).
 - On GitHub, `--unapproved` adds `reviews(author: <login>, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1)` to the search nodes and filters locally; `@me` is resolved with `GET /user`.
 - Bitbucket's OpenAPI description lists `POST {pr}/comments` under `read:pullrequest:bitbucket`, and `GET {pr}/diff` redirects to `GET /repositories/{workspace}/{repo_slug}/diff/{spec}`, which needs `read:repository:bitbucket` (checked 2026-12-07; the redirect verified live).
-- Bitbucket's activity log includes change requests, but the docs show no example of that entry; its shape is confirmed in phase 6.
+- Bitbucket's activity log has a `changes_requested` entry (`date`, `user`) for each change request, and an `update` entry (`date`, `source.commit.hash`, abbreviated to 12 characters) for the pull request's creation and for every later change, including edits of the title, description and reviewers. Entries aren't strictly ordered by date. A general (non-inline) comment can be resolved with `POST {pr}/comments/{id}/resolve`, and `pr show` then reads its `resolution`. Bitbucket lets the author request changes on their own pull request; GitHub refuses it with HTTP 422. All verified 2026-12-16.
 - Bitbucket `PUT {pr}` keeps the fields its body leaves out (title and description checked) and accepts reviewers by `uuid` or `account_id`. An unknown reviewer gives HTTP 400 "Malformed reviewers list", which doesn't name it; the author gives HTTP 400 "… is the author and cannot be included as a reviewer". `GET /users/{selected_user}` returns 404 for an unknown ID. All verified 2026-12-15. `PUT {pr}` needs `read:pullrequest:bitbucket` and `write:pullrequest:bitbucket`; the OpenAPI description lists no scope for `GET /users/{selected_user}`.
 - That `reviewers` in `PUT {pr}` replaces the list, rather than adding to it, is assumed: removals depend on it, and it's confirmed in phase 5. Adding a reviewer to a pull request without reviewers was verified on 2026-12-15.
 - GitHub `POST {pr}/requested_reviewers` returns 201 and requests nobody for a login that doesn't exist, which is why ale-pr looks users up first. A non-collaborator and the author give 422. `DELETE {pr}/requested_reviewers` for a user who isn't requested returns 200 and changes nothing. All verified 2026-12-15.

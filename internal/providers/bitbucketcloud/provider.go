@@ -192,6 +192,47 @@ func (p *Provider) ReviewerRequests(ctx context.Context, workspace, slug, id str
 	return result, nil
 }
 
+// UnblockRequests plans removing the token's user's change request on pull request id of workspace/slug when rule B
+// holds. The author has pushed when the head commit differs from the one at the change request, taken from the
+// activity log.
+func (p *Provider) UnblockRequests(ctx context.Context, workspace, slug, id string) (domain.UnblockResult, error) {
+	me, err := p.client.currentUser(ctx)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	pr, err := p.client.pullRequest(ctx, workspace, slug, id)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	if state := mapState(pr.State); state != domain.PullRequestOpen {
+		return domain.UnblockResult{}, domain.Errorf(domain.CodeUsage, "pull request %s is %s; only open pull requests can be unblocked", id, state)
+	}
+	result := domain.UnblockResult{Repo: host + "/" + pr.Destination.Repository.FullName, ID: strconv.Itoa(pr.ID),
+		Result: domain.OutcomeNotBlocked, Requests: []domain.Request{}}
+	if reviewStatusOf(pr.Participants, me.UUID) != domain.ReviewChangesRequested {
+		return result, nil
+	}
+	activity, err := p.client.activity(ctx, workspace, slug, id)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+	comments, err := p.client.comments(ctx, workspace, slug, id)
+	if err != nil {
+		return domain.UnblockResult{}, err
+	}
+
+	requestedAt, pushed := commitsAfterRequest(activity, me.UUID, pr.Source.Commit.Hash)
+	conditions := domain.CheckUnblock(mapThreads(comments), me.UUID, requestedAt, pushed)
+	result.Conditions = &conditions
+	if !conditions.Met() {
+		result.Result = domain.OutcomeConditionsNotMet
+		return result, nil
+	}
+	result.Result = domain.OutcomeWouldUnblock
+	result.Requests = []domain.Request{p.client.removeChangeRequestRequest(workspace, slug, id)}
+	return result, nil
+}
+
 // users looks up each user: "@me" is the token's user, anything else an account UUID or an Atlassian account ID.
 func (p *Provider) users(ctx context.Context, ids []string) ([]domain.User, error) {
 	users := make([]domain.User, 0, len(ids))

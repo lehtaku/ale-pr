@@ -26,6 +26,10 @@ type PrProvider interface {
 	// owner/repo. Users are "@me" or platform user IDs; it looks each one up and sends nothing. Users already
 	// requested are left out of the additions and users not requested out of the removals.
 	ReviewerRequests(ctx context.Context, owner, repo, id string, add, remove []string) (domain.ReviewersResult, error)
+	// UnblockRequests plans clearing the token's user's change request on open pull request id of owner/repo when
+	// rule B holds (see domain.CheckUnblock): would_unblock with the requests to send, conditions_not_met or
+	// not_blocked with none. It sends nothing.
+	UnblockRequests(ctx context.Context, owner, repo, id string) (domain.UnblockResult, error)
 	// Send sends requests that a planning method returned, in order.
 	Send(ctx context.Context, requests []domain.Request) error
 	// CommentRequest plans posting comment on pull request id of owner/repo. It checks that the pull request exists,

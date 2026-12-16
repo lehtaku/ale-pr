@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lehtaku/ale-pr/internal/domain"
 )
 
 // prConfig serves the user {me}, the users {a11} (Ann), {c1d} (Cid) and {a}, approving as {me}, changing reviewers, Bitbucket pull request 42 of ws/repo with one inline thread and
@@ -309,6 +311,58 @@ func TestPRApproveJSON(t *testing.T) {
 	}
 	if got["repo"] != "bitbucket.org/ws/repo" || got["id"] != "42" || got["result"] != "approved" || got["requests"] == nil {
 		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestPRUnblockNotBlocked(t *testing.T) {
+	prConfig(t)
+	code, stdout, stderr := runArgs("pr", "unblock", "42", "--repo", "bitbucket.org/ws/repo")
+	if code != 0 || stderr != "" || stdout != "You haven't requested changes on bitbucket.org/ws/repo#42; nothing sent.\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	code, stdout, stderr = runArgs("pr", "unblock", "42", "--repo", "bitbucket.org/ws/repo", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout isn't JSON: %v\n%s", err, stdout)
+	}
+	if got["repo"] != "bitbucket.org/ws/repo" || got["id"] != "42" || got["result"] != "not_blocked" || got["conditions"] != nil ||
+		got["requests"] == nil {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
+func TestWriteUnblockResult(t *testing.T) {
+	at := "2026-12-16T10:14:56Z"
+	notMet := &domain.UnblockConditions{
+		ThreadsResolved:     domain.ThreadsCondition{UnresolvedThreadIDs: []string{"1", "5"}},
+		CommitsAfterRequest: domain.CommitsCondition{RequestedAt: &at},
+	}
+	threadsOnly := &domain.UnblockConditions{
+		ThreadsResolved:     domain.ThreadsCondition{UnresolvedThreadIDs: []string{"1"}},
+		CommitsAfterRequest: domain.CommitsCondition{Met: true},
+	}
+	tests := []struct {
+		result domain.UnblockResult
+		want   string
+	}{
+		{domain.UnblockResult{Result: domain.OutcomeConditionsNotMet, Conditions: notMet},
+			"Not unblocking r#1; nothing sent:\n  unresolved threads you started: 1, 5\n  no commits pushed since your change request (2026-12-16T10:14:56Z)\n"},
+		{domain.UnblockResult{Result: domain.OutcomeConditionsNotMet, Conditions: threadsOnly},
+			"Not unblocking r#1; nothing sent:\n  unresolved threads you started: 1\n"},
+		{domain.UnblockResult{Result: domain.OutcomeWouldUnblock, Requests: []domain.Request{{Method: "DELETE", URL: "https://x/request-changes"}}},
+			"Would unblock r#1 by sending:\n  DELETE https://x/request-changes\n"},
+		{domain.UnblockResult{Result: domain.OutcomeUnblocked}, "Unblocked r#1.\n"},
+	}
+	for _, tt := range tests {
+		tt.result.Repo, tt.result.ID = "r", "1"
+		var b strings.Builder
+		if err := writeUnblockResult(&b, tt.result); err != nil || b.String() != tt.want {
+			t.Errorf("%s: %q, %v", tt.result.Result, b.String(), err)
+		}
 	}
 }
 
